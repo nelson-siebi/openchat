@@ -13,65 +13,50 @@ $authUser = Database::getAuthUser();
 $isNelsonAdmin = Database::isNelsonAdmin($authUser);
 $hasPublicAccess = Database::hasPublicAccess($authUser);
 
-// Determine whether to display the Welcome Hub or an active room
-$hasExplicitCode = isset($_GET['code']) && trim((string)$_GET['code']) !== '';
-$isWelcome = !$hasExplicitCode;
-$requestedCode = $hasExplicitCode ? Database::sanitizeCode((string)$_GET['code']) : '';
+// Active room (default is 'public')
+$requestedCode = isset($_GET['code']) && trim((string)$_GET['code']) !== '' ? Database::sanitizeCode((string)$_GET['code']) : 'public';
+if ($requestedCode === '') {
+    $requestedCode = 'public';
+}
 
-$publicRooms = Database::getPublicRooms();
-
-if ($isWelcome) {
-    $roomCode = '';
-    $room = ['code' => '', 'title' => 'Accueil OpenChat'];
-    $isPublicRoom = false;
-    $isDmRoom = false;
-    $dmTargetUser = '';
-    $dmTargetUserColor = '#6366f1';
-    $roomDisplayTitle = 'Accueil';
-    $authRequired = false;
-    $publicAccessRequired = false;
-    $pageTitle = 'OpenChat - Chat & Partage Instantané PWA Sans Inscription';
-    $shareUrl = Config::getBaseUrl() . '/index.php';
-} else {
-    $room = Database::getOrCreateRoom($requestedCode, $requestedCode === 'public' ? 'Salon Public Général' : '');
-    $isPublicRoom = ($room['code'] === 'public');
-    $roomCode = (string)$room['code'];
-    $isDmRoom = str_starts_with($roomCode, 'dm-');
-    $dmTargetUser = '';
-    $dmTargetUserColor = '#6366f1';
-    if ($isDmRoom && !empty($room['title']) && str_starts_with($room['title'], 'DM:')) {
-        $parts = explode(':', substr($room['title'], 3));
-        if (count($parts) >= 2) {
-            $uCurrent = strtolower((string)($authUser['username'] ?? ''));
-            $targetName = ($uCurrent === strtolower($parts[0])) ? $parts[1] : $parts[0];
-            $tUser = Database::getUserByName($targetName);
-            if ($tUser) {
-                $dmTargetUser = $tUser['username'];
-                $dmTargetUserColor = $tUser['avatar_color'] ?? '#6366f1';
-            } else {
-                $dmTargetUser = $targetName;
-            }
+$room = Database::getOrCreateRoom($requestedCode, $requestedCode === 'public' ? 'Salon Public Général' : '');
+$isPublicRoom = ($room['code'] === 'public');
+$roomCode = (string)$room['code'];
+$isDmRoom = str_starts_with($roomCode, 'dm-');
+$dmTargetUser = '';
+$dmTargetUserColor = '#6366f1';
+if ($isDmRoom && !empty($room['title']) && str_starts_with($room['title'], 'DM:')) {
+    $parts = explode(':', substr($room['title'], 3));
+    if (count($parts) >= 2) {
+        $uCurrent = strtolower((string)($authUser['username'] ?? ''));
+        $targetName = ($uCurrent === strtolower($parts[0])) ? $parts[1] : $parts[0];
+        $tUser = Database::getUserByName($targetName);
+        if ($tUser) {
+            $dmTargetUser = $tUser['username'];
+            $dmTargetUserColor = $tUser['avatar_color'] ?? '#6366f1';
+        } else {
+            $dmTargetUser = $targetName;
         }
     }
-    $roomDisplayTitle = $isPublicRoom 
-        ? 'Salon public' 
-        : ($isDmRoom 
-            ? ($dmTargetUser ? 'Discussion avec ' . $dmTargetUser : 'Discussion privée') 
-            : (!empty($room['title']) && $room['title'] !== 'Salon ' . strtoupper($roomCode) ? $room['title'] : $roomCode));
-    $authRequired = ($isDmRoom && !$authUser);
-    $publicAccessRequired = ($isPublicRoom && !Database::hasPublicAccess($authUser));
-
-    $pageTitle = $isPublicRoom 
-        ? 'Salon Public - OpenChat' 
-        : ($isDmRoom 
-            ? ($dmTargetUser ? 'Discussion avec ' . $dmTargetUser . ' - OpenChat' : 'Discussion privée - OpenChat') 
-            : 'Salon ' . $roomCode . ' - OpenChat');
-    $shareUrl = Config::getBaseUrl() . '/index.php?code=' . urlencode($roomCode);
 }
+$roomDisplayTitle = $isPublicRoom 
+    ? 'Salon public' 
+    : ($isDmRoom 
+        ? ($dmTargetUser ? 'Discussion avec ' . $dmTargetUser : 'Discussion privée') 
+        : (!empty($room['title']) && $room['title'] !== 'Salon ' . strtoupper($roomCode) ? $room['title'] : $roomCode));
+$authRequired = ($isDmRoom && !$authUser);
+$publicAccessRequired = ($isPublicRoom && !Database::hasPublicAccess($authUser));
+
+$pageTitle = $isPublicRoom 
+    ? 'OpenChat - Messagerie Instantanée & Partage PWA' 
+    : ($isDmRoom 
+        ? ($dmTargetUser ? 'Discussion avec ' . $dmTargetUser . ' - OpenChat' : 'Discussion privée - OpenChat') 
+        : 'Salon ' . $roomCode . ' - OpenChat');
+$shareUrl = Config::getBaseUrl() . '/index.php?code=' . urlencode($roomCode);
 
 $pageDesc = 'Partagez en 1 seconde des messages, liens, photos, vocaux et fichiers entre PC et smartphone ou avec vos amis, sans compte ni mot de passe.';
 $baseUrl = Config::getBaseUrl();
-$canonicalUrl = $baseUrl . '/index.php' . ($isWelcome ? '' : '?code=' . urlencode($roomCode));
+$canonicalUrl = $baseUrl . '/index.php' . ($isPublicRoom ? '' : '?code=' . urlencode($roomCode));
 $ogImage = $baseUrl . '/assets/img/logo.png';
 
 $asset = static function (string $path): string {
@@ -144,10 +129,67 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"></noscript>
     <link rel="stylesheet" href="<?= $asset('assets/css/app.css') ?>">
 </head>
 <body>
+
+<!-- Fast-path click handler: ensure buttons and sidebar respond instantly on first tap -->
+<script>
+(function(){
+    document.addEventListener('click', function(e){
+        var openSidebar = e.target.closest('#btnOpenSidebar');
+        if (openSidebar) {
+            var sb = document.getElementById('sidebar');
+            var sc = document.getElementById('sidebarScrim');
+            if (sb) sb.classList.add('open');
+            if (sc) sc.classList.add('open');
+            return;
+        }
+        var closeSidebar = e.target.closest('#btnCloseSidebar, #sidebarScrim');
+        if (closeSidebar) {
+            var sb = document.getElementById('sidebar');
+            var sc = document.getElementById('sidebarScrim');
+            if (sb) sb.classList.remove('open');
+            if (sc) sc.classList.remove('open');
+            return;
+        }
+        var opener = e.target.closest('[data-open]');
+        if (opener && !window.openChatApp) {
+            var targetId = opener.getAttribute('data-open');
+            var targetTab = opener.getAttribute('data-tab');
+            var modal = document.getElementById(targetId);
+            if (modal) {
+                modal.removeAttribute('hidden');
+                if (targetTab) {
+                    var tabBtn = modal.querySelector('[data-tab-btn="' + targetTab + '"]');
+                    if (tabBtn) tabBtn.click();
+                }
+            }
+            return;
+        }
+        var closer = e.target.closest('[data-close]');
+        if (closer && !window.openChatApp) {
+            var modal = closer.closest('.modal');
+            if (modal) modal.setAttribute('hidden', '');
+            return;
+        }
+        var seg = e.target.closest('[data-tab-btn]');
+        if (seg && !window.openChatApp) {
+            var card = seg.closest('.modal-card') || document;
+            card.querySelectorAll('[data-tab-btn]').forEach(function(b){ b.classList.toggle('active', b === seg); });
+            var tabName = seg.getAttribute('data-tab-btn');
+            card.querySelectorAll('[data-tab-pane]').forEach(function(p){
+                if (p.getAttribute('data-tab-pane') === tabName) p.removeAttribute('hidden');
+                else p.setAttribute('hidden', '');
+            });
+            return;
+        }
+    });
+})();
+</script>
 
 <!-- ============================ ICON SPRITE ============================ -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
@@ -265,14 +307,7 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
         </div>
 
         <nav class="room-list" id="roomList">
-            <a href="index.php" class="room-item <?= $isWelcome ? 'active' : '' ?>">
-                <span class="room-avatar" style="background: rgba(59, 130, 246, 0.15); color: #3b82f6;"><svg class="ic"><use href="#i-home"/></svg></span>
-                <span class="room-item-body">
-                    <span class="room-item-title">Accueil</span>
-                    <span class="room-item-sub">Hub & découverte</span>
-                </span>
-            </a>
-            <a href="index.php?code=public" class="room-item <?= ($isPublicRoom && !$isWelcome) ? 'active' : '' ?>" data-code="public">
+            <a href="index.php?code=public" class="room-item <?= $isPublicRoom ? 'active' : '' ?>" data-code="public">
                 <span class="room-avatar room-avatar-public"><svg class="ic"><use href="#i-globe"/></svg></span>
                 <span class="room-item-body">
                     <span class="room-item-title">Salon public</span>
@@ -312,185 +347,6 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
     </aside>
     <div class="scrim" id="sidebarScrim"></div>
 
-    <!-- ============================ CHAT / WELCOME ROUTING ============================ -->
-    <?php if ($isWelcome): ?>
-    <!-- ============================ WELCOME / HUB VIEW ============================ -->
-    <main class="welcome-view" id="welcomeView">
-        <header class="welcome-topbar">
-            <div style="display:flex; align-items:center; gap:12px;">
-                <button type="button" class="icon-btn only-mobile" id="btnOpenSidebar" aria-label="Menu des salons">
-                    <svg class="ic"><use href="#i-menu"/></svg>
-                </button>
-                <a href="index.php" class="brand" title="OpenChat">
-                    <img src="assets/icons/icon.svg" alt="" class="brand-logo" width="32" height="32">
-                    <span class="brand-name">OpenChat</span>
-                </a>
-            </div>
-            <div style="display:flex; align-items:center; gap:8px;">
-                <button type="button" class="btn btn-soft btn-sm" data-open="roomModal" data-tab="create">
-                    <svg class="ic ic-sm"><use href="#i-plus"/></svg>
-                    <span class="hide-mobile">Créer un salon</span>
-                </button>
-                <button type="button" class="btn btn-primary btn-sm" id="btnWelcomeAuth">
-                    <svg class="ic ic-sm"><use href="#i-user"/></svg>
-                    <span><?= $authUser ? $e($authUser['username']) : 'Connexion' ?></span>
-                </button>
-            </div>
-        </header>
-
-        <div class="welcome-container">
-            <!-- HERO -->
-            <section class="welcome-hero">
-                <div class="welcome-pill">
-                    <svg class="ic ic-xs"><use href="#i-sparkles"/></svg>
-                    <span>Messagerie Instantanée PWA • Libre & Sans Inscription</span>
-                </div>
-                <h1 class="welcome-title">
-                    Communiquez et partagez <span class="welcome-title-accent">en toute liberté</span>
-                </h1>
-                <p class="welcome-desc">
-                    Rejoignez des salons publics, créez vos espaces privés, échangez en 1-à-1, envoyez des vocaux haute fidélité et transférez tous vos fichiers en quelques secondes.
-                </p>
-                <div class="welcome-cta-group">
-                    <a href="index.php?code=public" class="btn btn-primary btn-lg" style="box-shadow: 0 4px 20px var(--brand-glow);">
-                        <svg class="ic"><use href="#i-globe"/></svg>
-                        <span>Rejoindre le Salon Public</span>
-                        <svg class="ic ic-sm"><use href="#i-arrow-right"/></svg>
-                    </a>
-                    <button type="button" class="btn btn-soft btn-lg" data-open="roomModal" data-tab="create">
-                        <svg class="ic"><use href="#i-chat-plus"/></svg>
-                        <span>Créer un Salon Privé</span>
-                    </button>
-                    <button type="button" class="btn btn-ghost btn-lg" data-open="roomModal" data-tab="join">
-                        <svg class="ic"><use href="#i-key"/></svg>
-                        <span>Rejoindre par Code</span>
-                    </button>
-                </div>
-            </section>
-
-            <!-- PUBLIC ROOM DISCOVERY -->
-            <section class="welcome-section" id="sectionPublicRooms">
-                <div class="welcome-section-head">
-                    <span class="welcome-section-eyebrow">Espace Communautaire</span>
-                    <h2 class="welcome-section-title">Salon Public Général</h2>
-                    <p class="welcome-section-sub">Rejoignez la discussion ouverte à tous pour échanger instantanément en direct sans mot de passe.</p>
-                </div>
-
-                <div class="public-room-single">
-                    <?php 
-                        $mainRoom = $publicRooms[0] ?? ['code' => 'public', 'title' => 'Salon Public Général', 'online_count' => 0];
-                        $pOnline = (int)($mainRoom['online_count'] ?? 0);
-                    ?>
-                    <a href="index.php?code=public" class="public-room-card public-room-card-highlight">
-                        <span class="public-room-badge">
-                            <span class="live-pulse"></span>
-                            <span>En direct</span>
-                        </span>
-                        <div class="public-room-card-head">
-                            <span class="room-avatar room-avatar-lg room-avatar-public">
-                                <svg class="ic"><use href="#i-globe"/></svg>
-                            </span>
-                            <div>
-                                <h3 class="public-room-card-title"><?= $e((string)$mainRoom['title']) ?></h3>
-                                <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 2px;">#public • Ouvert à tous</div>
-                            </div>
-                        </div>
-                        <p class="public-room-card-desc">
-                            Le salon public officiel d'OpenChat. Discutez en temps réel avec tous les participants connectés, échangez des messages, des vocaux haute fidélité, des photos et des fichiers sans inscription.
-                        </p>
-                        <div class="public-room-card-foot">
-                            <span><?= $pOnline > 0 ? "👥 {$pOnline} en ligne actuellement" : '💬 Ouvert à tous' ?></span>
-                            <span class="btn btn-primary btn-sm">Rejoindre le salon ➔</span>
-                        </div>
-                    </a>
-                </div>
-            </section>
-
-            <!-- RECENT DISCUSSIONS (Dynamically displayed if stored in localStorage) -->
-            <section class="welcome-section" id="welcomeRecentSection" style="display:none;">
-                <div class="welcome-section-head">
-                    <span class="welcome-section-eyebrow">Reprendre</span>
-                    <h2 class="welcome-section-title">Vos Salons Récents</h2>
-                    <p class="welcome-section-sub">Vos discussions et salons récemment visités sur cet appareil.</p>
-                </div>
-                <div class="public-rooms-grid" id="welcomeRecentGrid"></div>
-            </section>
-
-            <!-- FEATURES SHOWCASE -->
-            <section class="welcome-section">
-                <div class="welcome-section-head">
-                    <span class="welcome-section-eyebrow">Fonctionnalités</span>
-                    <h2 class="welcome-section-title">Une expérience complète et pensée pour vous</h2>
-                    <p class="welcome-section-sub">Tout ce dont vous avez besoin pour communiquer rapidement sur mobile, tablette et ordinateur.</p>
-                </div>
-
-                <div class="features-grid">
-                    <div class="feature-card">
-                        <div class="feature-icon-wrap" style="background: rgba(16, 185, 129, 0.15); color: #10b981;">
-                            <svg class="ic"><use href="#i-message"/></svg>
-                        </div>
-                        <h3 class="feature-card-title">Messagerie & Réactions Live</h3>
-                        <p class="feature-card-desc">Messages instantanés avec accusés de lecture (reçu / lu), réponses citées, modification de message et émojis interactifs.</p>
-                    </div>
-
-                    <div class="feature-card">
-                        <div class="feature-icon-wrap" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;">
-                            <svg class="ic"><use href="#i-mic"/></svg>
-                        </div>
-                        <h3 class="feature-card-title">Messages Vocaux avec Onde</h3>
-                        <p class="feature-card-desc">Enregistrez vos vocaux en un toucher avec retour visuel en temps réel et visualiseur d'onde audio pendant l'écoute.</p>
-                    </div>
-
-                    <div class="feature-card">
-                        <div class="feature-icon-wrap" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b;">
-                            <svg class="ic"><use href="#i-sticker"/></svg>
-                        </div>
-                        <h3 class="feature-card-title">Stickers & Émojis Animés</h3>
-                        <p class="feature-card-desc">Bibliothèque de stickers expressifs WhatsApp-style et sélecteur d'émojis complet classé par catégories.</p>
-                    </div>
-
-                    <div class="feature-card">
-                        <div class="feature-icon-wrap" style="background: rgba(168, 85, 247, 0.15); color: #a855f7;">
-                            <svg class="ic"><use href="#i-image"/></svg>
-                        </div>
-                        <h3 class="feature-card-title">Photos & Vidéos HD</h3>
-                        <p class="feature-card-desc">Partagez vos photos et vidéos avec visionneuse plein écran haute qualité, sans redirection externe intempestive.</p>
-                    </div>
-
-                    <div class="feature-card">
-                        <div class="feature-icon-wrap" style="background: rgba(236, 72, 153, 0.15); color: #ec4899;">
-                            <svg class="ic"><use href="#i-file"/></svg>
-                        </div>
-                        <h3 class="feature-card-title">Partage Fichiers Tous Formats</h3>
-                        <p class="feature-card-desc">PDF, ZIP, APK, musiques, documents : glissez-déposez ou sélectionnez vos fichiers avec téléchargement direct en 1 clic.</p>
-                    </div>
-
-                    <div class="feature-card">
-                        <div class="feature-icon-wrap" style="background: rgba(99, 102, 241, 0.15); color: #818cf8;">
-                            <svg class="ic"><use href="#i-user"/></svg>
-                        </div>
-                        <h3 class="feature-card-title">Discussions Privées 1-à-1</h3>
-                        <p class="feature-card-desc">Recherchez n'importe quel utilisateur enregistré et engagez des conversations privées dédiées en toute sécurité.</p>
-                    </div>
-                </div>
-            </section>
-
-            <!-- FOOTER -->
-            <footer class="welcome-footer">
-                <div>
-                    <strong>OpenChat</strong> — Plateforme de communication instantanée libre & PWA.
-                </div>
-                <div style="display:flex; align-items:center; gap:16px;">
-                    <a href="https://github.com/nelson-siebi/openchat" target="_blank" rel="noopener" style="color:inherit; display:flex; align-items:center; gap:6px;">
-                        <svg class="ic ic-sm"><use href="#i-star"/></svg> GitHub
-                    </a>
-                    <span>•</span>
-                    <button type="button" class="btn btn-ghost btn-xs" data-open="settingsModal">Paramètres</button>
-                </div>
-            </footer>
-        </div>
-    </main>
-    <?php else: ?>
     <!-- ============================ CHAT ============================ -->
     <main class="chat" id="chat">
         <header class="chat-header">
@@ -498,7 +354,6 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                 <svg class="ic"><use href="#i-menu"/></svg>
                 <span class="header-unread-dot" id="sidebarUnreadDot" hidden></span>
             </button>
-            <a href="index.php" class="icon-btn" title="Retour à l'accueil" aria-label="Accueil"><svg class="ic"><use href="#i-home"/></svg></a>
 
             <button type="button" class="room-ident" data-open="membersModal" title="Infos du salon">
                 <span class="room-avatar <?= $isPublicRoom ? 'room-avatar-public' : ($isDmRoom ? 'room-avatar-dm' : '') ?>" id="headerRoomAvatar"<?= ($isDmRoom && $dmTargetUser) ? ' style="background-color:' . $e($dmTargetUserColor) . '"' : '' ?>>
@@ -694,7 +549,6 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
             <input type="file" id="inputAudio" accept="audio/*" multiple hidden>
         </footer>
     </main>
-    <?php endif; ?>
 </div>
 
 <!-- ============================ MEDIA PREVIEW SHEET ============================ -->
@@ -1167,7 +1021,6 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 
 <script>
     window.OPENCHAT = {
-        isWelcome: <?= $isWelcome ? 'true' : 'false' ?>,
         room: <?= json_encode($roomCode) ?>,
         isPublic: <?= $isPublicRoom ? 'true' : 'false' ?>,
         isDm: <?= $isDmRoom ? 'true' : 'false' ?>,
@@ -1183,7 +1036,6 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
         publicAccessRequired: <?= $publicAccessRequired ? 'true' : 'false' ?>
     };
 </script>
-<script src="<?= $asset('assets/js/qrcode.min.js') ?>" defer></script>
 <script src="<?= $asset('assets/js/core.js') ?>" defer></script>
 <script src="<?= $asset('assets/js/media.js') ?>" defer></script>
 <script src="<?= $asset('assets/js/app.js') ?>" defer></script>
