@@ -23,6 +23,7 @@ $room = Database::getOrCreateRoom($requestedCode, $requestedCode === 'public' ? 
 $isPublicRoom = ($room['code'] === 'public');
 $roomCode = (string)$room['code'];
 $isDmRoom = str_starts_with($roomCode, 'dm-');
+$isRoomProtected = Database::isRoomProtected($roomCode);
 $dmTargetUser = '';
 $dmTargetUserColor = '#6366f1';
 if ($isDmRoom && !empty($room['title']) && str_starts_with($room['title'], 'DM:')) {
@@ -335,6 +336,10 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                 <svg class="ic ic-sm" style="color: #f59e0b;"><use href="#i-key"/></svg>
                 <span>Code Public (Nelson Pro)</span>
             </button>
+            <a href="admin.php" class="btn btn-soft btn-sm btn-block" id="btnAdminDashboard" style="margin-top: 6px; <?= $isNelsonAdmin ? '' : 'display:none;' ?>">
+                <svg class="ic ic-sm" style="color: #10b981;"><use href="#i-shield"/></svg>
+                <span>Administration</span>
+            </a>
             <div class="sidebar-foot-row">
                 <button type="button" class="btn btn-soft btn-sm" id="btnInstallSidebar" hidden>
                     <svg class="ic ic-sm"><use href="#i-install"/></svg> Installer l'app
@@ -383,6 +388,7 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                         <svg class="ic"><use href="#i-more"/></svg>
                     </button>
                     <div class="dropdown" id="headerMenu" role="menu">
+                        <a href="admin.php" class="dropdown-item" id="menuAdminDashboard" style="<?= $isNelsonAdmin ? '' : 'display:none;' ?>"><svg class="ic" style="color: #10b981;"><use href="#i-shield"/></svg> Tableau de bord Admin</a>
                         <button type="button" class="dropdown-item" id="menuAdminPublicCode" style="<?= $isNelsonAdmin ? '' : 'display:none;' ?>"><svg class="ic" style="color: #f59e0b;"><use href="#i-key"/></svg> Code Public (Nelson Pro)</button>
                         <button type="button" class="dropdown-item" data-open="inviteModal"><svg class="ic"><use href="#i-qr"/></svg> Connecter un appareil</button>
                         <button type="button" class="dropdown-item" id="menuCopyLink"><svg class="ic"><use href="#i-link"/></svg> Copier le lien du salon</button>
@@ -413,10 +419,15 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                     <svg class="ic ic-sm"><use href="#i-globe"/></svg>
                     <span>Salon public : tout le monde voit ces messages. Pour un échange confidentiel, <button type="button" class="link-btn" data-open="roomModal" data-tab="create">créez un salon privé</button>.</span>
                 </div>
-                <?php else: ?>
+                <?php elseif ($isRoomProtected): ?>
                 <div class="pinned-note">
                     <svg class="ic ic-sm"><use href="#i-lock"/></svg>
-                    <span>Salon privé éphémère : accessible uniquement avec son lien. Messages et fichiers effacés après <?= (int)Config::MESSAGE_RETENTION_HOURS ?> h.</span>
+                    <span>Salon privé protégé : accessible uniquement avec son lien. Historique conservé grâce aux membres inscrits.</span>
+                </div>
+                <?php else: ?>
+                <div class="pinned-note">
+                    <svg class="ic ic-sm"><use href="#i-clock"/></svg>
+                    <span>Salon invité éphémère : sans compte inscrit, les messages sont vidés automatiquement après <?= (int)Config::MESSAGE_RETENTION_HOURS ?> h.</span>
                 </div>
                 <?php endif; ?>
 
@@ -1016,6 +1027,40 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
         </div>
     </div>
 </div>
+
+<!-- ============================ FIRST-VISIT PWA SPOTLIGHT ============================ -->
+<aside class="pwa-spotlight" id="pwaSpotlight" role="dialog" aria-label="Installer l'application OpenChat" hidden>
+    <div class="pwa-spotlight-card">
+        <button type="button" class="icon-btn icon-btn-sm pwa-spotlight-close" id="btnClosePwaSpotlight" aria-label="Fermer">
+            <svg class="ic ic-sm"><use href="#i-x"/></svg>
+        </button>
+        <div class="pwa-spotlight-head">
+            <div class="pwa-spotlight-logo">
+                <img src="assets/icons/icon.svg" alt="OpenChat" width="44" height="44">
+            </div>
+            <div class="pwa-spotlight-title-wrap">
+                <span class="pwa-spotlight-badge" id="pwaDeviceBadge">Application PWA</span>
+                <h3>Installer OpenChat</h3>
+            </div>
+        </div>
+        <p class="pwa-spotlight-desc" id="pwaSpotlightDesc">
+            Ajoutez OpenChat sur votre appareil pour un accès instantané, plein écran et sans navigateur.
+        </p>
+        <div class="pwa-spotlight-perks">
+            <span><svg class="ic ic-xs"><use href="#i-zap"/></svg> Ouverture 1 clic</span>
+            <span><svg class="ic ic-xs"><use href="#i-share"/></svg> Partage direct</span>
+            <span><svg class="ic ic-xs"><use href="#i-bell"/></svg> Notifications</span>
+        </div>
+        <div class="pwa-spotlight-guide" id="pwaSpotlightGuide" hidden></div>
+        <div class="pwa-spotlight-actions">
+            <button type="button" class="btn btn-primary btn-sm pwa-spotlight-install" id="btnPwaSpotlightInstall">
+                <svg class="ic ic-sm"><use href="#i-install"/></svg>
+                <span id="btnPwaSpotlightLabel">Installer maintenant</span>
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnPwaSpotlightLater">Plus tard</button>
+        </div>
+    </div>
+</aside>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
 

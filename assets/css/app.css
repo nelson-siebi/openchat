@@ -2412,3 +2412,155 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* ------------------------------------------------------------------ */
+/* First-Visit PWA Install Spotlight (Mobile & Desktop PC)             */
+/* ------------------------------------------------------------------ */
+.pwa-spotlight {
+    position: fixed;
+    right: 20px;
+    bottom: 24px;
+    z-index: 85;
+    width: min(380px, calc(100vw - 24px));
+    pointer-events: auto;
+    animation: pwa-slide-up 0.36s var(--spring);
+}
+.pwa-spotlight[hidden] { display: none !important; }
+@keyframes pwa-slide-up {
+    from { opacity: 0; transform: translateY(20px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.pwa-spotlight-card {
+    position: relative;
+    padding: 18px 18px 16px;
+    border-radius: 20px;
+    background: var(--bg-elev);
+    border: 1px solid rgba(16, 185, 129, 0.28);
+    box-shadow: 0 20px 44px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: hidden;
+}
+[data-theme="light"] .pwa-spotlight-card {
+    box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(16, 185, 129, 0.18);
+}
+.pwa-spotlight-card::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--brand), #38bdf8);
+    opacity: 0.9;
+}
+.pwa-spotlight-close {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    color: var(--text-3);
+}
+.pwa-spotlight-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-right: 28px;
+}
+.pwa-spotlight-logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    display: grid;
+    place-items: center;
+    flex: none;
+    box-shadow: 0 8px 20px -8px var(--brand-glow);
+}
+.pwa-spotlight-logo img {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+}
+.pwa-spotlight-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.pwa-spotlight-badge {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--brand);
+    background: var(--brand-soft);
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+.pwa-spotlight-title-wrap h3 {
+    margin: 0;
+    font-size: 16.5px;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    color: var(--text);
+}
+.pwa-spotlight-desc {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.48;
+    color: var(--text-2);
+}
+.pwa-spotlight-perks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.pwa-spotlight-perks span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    background: var(--bg-elev-2);
+    padding: 4px 9px;
+    border-radius: 999px;
+}
+.pwa-spotlight-perks .ic {
+    width: 13px;
+    height: 13px;
+    color: var(--brand);
+}
+.pwa-spotlight-guide {
+    font-size: 12.8px;
+    line-height: 1.5;
+    color: var(--text);
+    background: var(--bg-elev-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+.pwa-spotlight-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+}
+.pwa-spotlight-install {
+    flex: 1;
+}
+@media (max-width: 640px) {
+    .pwa-spotlight {
+        left: 12px;
+        right: 12px;
+        bottom: calc(var(--composer-h) + 12px + var(--safe-b));
+        width: auto;
+    }
+    .pwa-spotlight-card {
+        padding: 15px 15px 14px;
+        border-radius: 18px;
+    }
+}

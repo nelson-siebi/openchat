@@ -144,6 +144,11 @@ class Database
             $db->exec("ALTER TABLE room_presence ADD COLUMN last_read_id INTEGER DEFAULT 0");
         }
 
+        $roomCols = $db->query("PRAGMA table_info(rooms)")->fetchAll(PDO::FETCH_COLUMN, 1);
+        if (!in_array('created_by_user_id', $roomCols, true)) {
+            $db->exec("ALTER TABLE rooms ADD COLUMN created_by_user_id INTEGER DEFAULT NULL");
+        }
+
         // Ensure users and user_sessions tables exist
         $tables = $db->query("SELECT name FROM sqlite_master WHERE type='table'")->fetchAll(PDO::FETCH_COLUMN);
         if (!in_array('users', $tables, true)) {
@@ -231,7 +236,7 @@ class Database
         return (string)self::getConnection()->query("SELECT strftime('%Y-%m-%d %H:%M:%f', 'now')")->fetchColumn();
     }
 
-    public static function getOrCreateRoom(string $code, string $title = ''): array
+    public static function getOrCreateRoom(string $code, string $title = '', ?int $createdByUserId = null): array
     {
         $code = self::sanitizeCode($code);
         if ($code === '') {
@@ -249,20 +254,54 @@ class Database
             return $room;
         }
 
+        if ($createdByUserId === null) {
+            $authUser = self::getAuthUser();
+            if ($authUser && !empty($authUser['id'])) {
+                $createdByUserId = (int)$authUser['id'];
+            }
+        }
+
         if (empty($title)) {
             $title = $code === 'public' ? 'Salon Public Général' : 'Salon ' . strtoupper($code);
         }
 
-        $ins = $db->prepare("INSERT INTO rooms (code, title) VALUES (:code, :title)");
-        $ins->execute([':code' => $code, ':title' => $title]);
+        $ins = $db->prepare("INSERT INTO rooms (code, title, created_by_user_id) VALUES (:code, :title, :uid)");
+        $ins->execute([':code' => $code, ':title' => $title, ':uid' => $createdByUserId]);
 
         return [
             'id' => (int)$db->lastInsertId(),
             'code' => $code,
             'title' => $title,
+            'created_by_user_id' => $createdByUserId,
             'created_at' => gmdate('Y-m-d H:i:s'),
             'last_activity' => gmdate('Y-m-d H:i:s')
         ];
+    }
+
+    /**
+     * Returns true if a room is protected from the 24h guest auto-wipe:
+     * - 'public' room, 'nelson-private', or any 'dm-%' room
+     * - Created by a registered user account
+     * - Has at least one message or active presence from a registered user account
+     */
+    public static function isRoomProtected(string $code): bool
+    {
+        $code = self::sanitizeCode($code);
+        if ($code === '' || $code === 'public' || $code === 'nelson-private' || str_starts_with($code, 'dm-')) {
+            return true;
+        }
+        $db = self::getConnection();
+        $stmt = $db->prepare("
+            SELECT 1 FROM rooms r
+            WHERE r.code = :code AND (
+                (r.created_by_user_id IS NOT NULL AND EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by_user_id))
+                OR EXISTS (SELECT 1 FROM messages m INNER JOIN users u ON LOWER(u.username) = LOWER(m.sender) WHERE m.room_code = r.code)
+                OR EXISTS (SELECT 1 FROM room_presence p INNER JOIN users u ON LOWER(u.username) = LOWER(p.username) WHERE p.room_code = r.code)
+            )
+            LIMIT 1
+        ");
+        $stmt->execute([':code' => $code]);
+        return (bool)$stmt->fetchColumn();
     }
 
     public static function getPublicRooms(): array
@@ -1268,8 +1307,34 @@ class Database
             $hours = Config::MESSAGE_RETENTION_HOURS;
             $cutoff = gmdate('Y-m-d H:i:s', strtotime("-{$hours} hours"));
 
-            // Find old files to delete physically
-            $stmt = $db->prepare("SELECT file_url FROM messages WHERE created_at < :cutoff AND file_url IS NOT NULL");
+            // Identify guest-only ephemeral rooms:
+            // Exclude 'public', 'nelson-private', 'dm-%', rooms created by a registered user,
+            // and rooms where any registered user has sent a message or has presence.
+            $ephemeralRoomSql = "
+                SELECT r.code
+                FROM rooms r
+                WHERE r.code NOT IN ('public', 'nelson-private')
+                  AND r.code NOT LIKE 'dm-%'
+                  AND (r.created_by_user_id IS NULL OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by_user_id))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM messages m
+                      INNER JOIN users u ON LOWER(u.username) = LOWER(m.sender)
+                      WHERE m.room_code = r.code
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM room_presence p
+                      INNER JOIN users u ON LOWER(u.username) = LOWER(p.username)
+                      WHERE p.room_code = r.code
+                  )
+            ";
+
+            // Find old files in ephemeral guest-only rooms to delete physically
+            $stmt = $db->prepare("
+                SELECT file_url FROM messages
+                WHERE created_at < :cutoff
+                  AND file_url IS NOT NULL
+                  AND room_code IN ({$ephemeralRoomSql})
+            ");
             $stmt->execute([':cutoff' => $cutoff]);
             $files = $stmt->fetchAll(PDO::FETCH_COLUMN);
 
@@ -1283,9 +1348,14 @@ class Database
                 }
             }
 
-            // Delete old messages
-            $del = $db->prepare("DELETE FROM messages WHERE created_at < :cutoff");
+            // Delete messages older than 24h ONLY inside guest-only ephemeral rooms
+            $del = $db->prepare("
+                DELETE FROM messages
+                WHERE created_at < :cutoff
+                  AND room_code IN ({$ephemeralRoomSql})
+            ");
             $del->execute([':cutoff' => $cutoff]);
+
             $db->exec("DELETE FROM share_drafts WHERE created_at < datetime('now', '-1 hour')");
             $db->exec("DELETE FROM room_presence WHERE last_seen < datetime('now', '-1 day')");
         } catch (Throwable $e) {
@@ -1298,5 +1368,168 @@ class Database
         $code = strtolower(trim($code));
         $code = preg_replace('/[^a-z0-9_-]/', '', $code);
         return substr($code, 0, 50);
+    }
+
+    // =========================================================================
+    // ADMIN DASHBOARD METHODS (NELSON PRO ONLY)
+    // =========================================================================
+
+    public static function getAdminStats(): array
+    {
+        $db = self::getConnection();
+        $totalUsers = (int)$db->query("SELECT COUNT(*) FROM users")->fetchColumn();
+        $usersToday = (int)$db->query("SELECT COUNT(*) FROM users WHERE created_at >= datetime('now', '-24 hours')")->fetchColumn();
+        $totalRooms = (int)$db->query("SELECT COUNT(*) FROM rooms")->fetchColumn();
+        $dmRooms = (int)$db->query("SELECT COUNT(*) FROM rooms WHERE code LIKE 'dm-%'")->fetchColumn();
+        $totalMessages = (int)$db->query("SELECT COUNT(*) FROM messages")->fetchColumn();
+        $messages24h = (int)$db->query("SELECT COUNT(*) FROM messages WHERE created_at >= datetime('now', '-24 hours')")->fetchColumn();
+        $mediaMessages = (int)$db->query("SELECT COUNT(*) FROM messages WHERE type IN ('image','video','audio','voice','file','album')")->fetchColumn();
+        $onlineNow = (int)$db->query("SELECT COUNT(DISTINCT LOWER(username)) FROM room_presence WHERE last_seen >= datetime('now', '-5 minutes')")->fetchColumn();
+
+        $ephemeralRooms = (int)$db->query("
+            SELECT COUNT(*) FROM rooms r
+            WHERE r.code NOT IN ('public', 'nelson-private')
+              AND r.code NOT LIKE 'dm-%'
+              AND (r.created_by_user_id IS NULL OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by_user_id))
+              AND NOT EXISTS (SELECT 1 FROM messages m INNER JOIN users u ON LOWER(u.username) = LOWER(m.sender) WHERE m.room_code = r.code)
+              AND NOT EXISTS (SELECT 1 FROM room_presence p INNER JOIN users u ON LOWER(u.username) = LOWER(p.username) WHERE p.room_code = r.code)
+        ")->fetchColumn();
+
+        $dbPath = Config::getDatabasePath();
+        $dbSize = is_file($dbPath) ? (int)filesize($dbPath) : 0;
+
+        return [
+            'total_users' => $totalUsers,
+            'users_24h' => $usersToday,
+            'total_rooms' => $totalRooms,
+            'dm_rooms' => $dmRooms,
+            'ephemeral_rooms' => $ephemeralRooms,
+            'protected_rooms' => max(0, $totalRooms - $ephemeralRooms),
+            'total_messages' => $totalMessages,
+            'messages_24h' => $messages24h,
+            'media_messages' => $mediaMessages,
+            'online_now' => $onlineNow,
+            'db_size_bytes' => $dbSize,
+            'public_protection_enabled' => self::isPublicProtectionEnabled(),
+            'public_access_code' => self::getPublicAccessCode(),
+            'retention_hours' => Config::MESSAGE_RETENTION_HOURS,
+        ];
+    }
+
+    public static function getAdminOnlineUsers(): array
+    {
+        $db = self::getConnection();
+        $stmt = $db->query("
+            SELECT p.username, p.room_code, p.avatar_color, p.last_seen,
+                   CAST((strftime('%s', 'now') - strftime('%s', p.last_seen)) AS INTEGER) AS seconds_ago,
+                   u.id AS user_id, u.is_admin, u.email
+            FROM room_presence p
+            LEFT JOIN users u ON LOWER(u.username) = LOWER(p.username)
+            WHERE p.last_seen >= datetime('now', '-5 minutes')
+            ORDER BY p.last_seen DESC
+            LIMIT 100
+        ");
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function getAdminUsers(string $search = '', int $limit = 100): array
+    {
+        $db = self::getConnection();
+        $sql = "
+            SELECT u.id, u.username, u.email, u.avatar_color, u.is_admin, u.created_at, u.last_login,
+                   (SELECT COUNT(*) FROM messages m WHERE LOWER(m.sender) = LOWER(u.username)) AS message_count,
+                   (SELECT MAX(p.last_seen) FROM room_presence p WHERE LOWER(p.username) = LOWER(u.username)) AS last_seen,
+                   (SELECT p.room_code FROM room_presence p WHERE LOWER(p.username) = LOWER(u.username) AND p.last_seen >= datetime('now', '-5 minutes') ORDER BY p.last_seen DESC LIMIT 1) AS active_room
+            FROM users u
+        ";
+        $params = [];
+        if (trim($search) !== '') {
+            $sql .= " WHERE LOWER(u.username) LIKE :q OR LOWER(COALESCE(u.email, '')) LIKE :q ";
+            $params[':q'] = '%' . strtolower(trim($search)) . '%';
+        }
+        $sql .= " ORDER BY u.last_login DESC, u.created_at DESC LIMIT " . max(1, min(300, $limit));
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function getAdminRooms(string $filter = 'all', int $limit = 150): array
+    {
+        $db = self::getConnection();
+        $stmt = $db->query("
+            SELECT r.id, r.code, r.title, r.created_by_user_id, r.created_at, r.last_activity,
+                   cu.username AS creator_username,
+                   (SELECT COUNT(*) FROM messages m WHERE m.room_code = r.code) AS message_count,
+                   (SELECT COUNT(*) FROM room_presence p WHERE p.room_code = r.code AND p.last_seen >= datetime('now', '-5 minutes')) AS online_count,
+                   CASE
+                       WHEN r.code IN ('public', 'nelson-private') OR r.code LIKE 'dm-%'
+                         OR (r.created_by_user_id IS NOT NULL AND EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by_user_id))
+                         OR EXISTS (SELECT 1 FROM messages m INNER JOIN users u ON LOWER(u.username) = LOWER(m.sender) WHERE m.room_code = r.code)
+                         OR EXISTS (SELECT 1 FROM room_presence p INNER JOIN users u ON LOWER(u.username) = LOWER(p.username) WHERE p.room_code = r.code)
+                       THEN 1 ELSE 0
+                   END AS is_protected
+            FROM rooms r
+            LEFT JOIN users cu ON cu.id = r.created_by_user_id
+            ORDER BY online_count DESC, r.last_activity DESC
+            LIMIT " . max(1, min(300, $limit)) . "
+        ");
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if ($filter === 'ephemeral') {
+            return array_values(array_filter($rows, fn($r) => (int)$r['is_protected'] === 0));
+        }
+        if ($filter === 'protected') {
+            return array_values(array_filter($rows, fn($r) => (int)$r['is_protected'] === 1 && !str_starts_with($r['code'], 'dm-')));
+        }
+        if ($filter === 'dm') {
+            return array_values(array_filter($rows, fn($r) => str_starts_with($r['code'], 'dm-')));
+        }
+        return $rows;
+    }
+
+    public static function getAdminRecentMessages(int $limit = 50): array
+    {
+        $db = self::getConnection();
+        $stmt = $db->prepare("
+            SELECT m.id, m.room_code, m.sender, m.type, m.content, m.file_name, m.created_at,
+                   u.id AS sender_user_id, u.is_admin AS sender_is_admin
+            FROM messages m
+            LEFT JOIN users u ON LOWER(u.username) = LOWER(m.sender)
+            WHERE m.type != 'peer_joined'
+            ORDER BY m.id DESC
+            LIMIT :lim
+        ");
+        $stmt->bindValue(':lim', max(1, min(200, $limit)), PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function adminClearRoom(string $code): int
+    {
+        $code = self::sanitizeCode($code);
+        if ($code === '') return 0;
+        $db = self::getConnection();
+        $stmt = $db->prepare("DELETE FROM messages WHERE room_code = :code");
+        $stmt->execute([':code' => $code]);
+        return $stmt->rowCount();
+    }
+
+    public static function adminDeleteRoom(string $code): bool
+    {
+        $code = self::sanitizeCode($code);
+        if ($code === '' || $code === 'public') return false;
+        $db = self::getConnection();
+        $db->prepare("DELETE FROM messages WHERE room_code = :code")->execute([':code' => $code]);
+        $db->prepare("DELETE FROM room_presence WHERE room_code = :code")->execute([':code' => $code]);
+        $stmt = $db->prepare("DELETE FROM rooms WHERE code = :code");
+        $stmt->execute([':code' => $code]);
+        return $stmt->rowCount() > 0;
+    }
+
+    public static function adminDeleteMessage(int $messageId): bool
+    {
+        $db = self::getConnection();
+        $stmt = $db->prepare("DELETE FROM messages WHERE id = :id");
+        $stmt->execute([':id' => $messageId]);
+        return $stmt->rowCount() > 0;
     }
 }

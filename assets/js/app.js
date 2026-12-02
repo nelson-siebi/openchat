@@ -3158,14 +3158,86 @@
                 e.preventDefault();
                 this.installPrompt = e;
                 show(true);
+                const lbl = $('#btnPwaSpotlightLabel');
+                if (lbl) lbl.textContent = 'Installer maintenant';
             });
             window.addEventListener('appinstalled', () => {
                 this.installPrompt = null;
                 show(false);
-                toast('OpenChat est installé ! Il apparaît maintenant dans le menu « Partager » de vos apps.', { type: 'ok', duration: 5000 });
+                this.dismissPwaSpotlight(true);
+                toast('OpenChat est installé ! Il apparaît maintenant dans vos applications et le menu « Partager ».', { type: 'ok', duration: 5000 });
             });
             if (U.isIOS && !U.isStandalone) $('#menuInstall').hidden = false;
             buttons.forEach((b) => b && b.addEventListener('click', () => this.install()));
+
+            this.setupFirstVisitPwaSpotlight();
+        }
+
+        setupFirstVisitPwaSpotlight() {
+            const box = $('#pwaSpotlight');
+            if (!box || U.isStandalone) return;
+            if (store.get('openchat_pwa_prompt_seen') === '1') return;
+
+            const isMobile = U.isTouch || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+            const badge = $('#pwaDeviceBadge');
+            const desc = $('#pwaSpotlightDesc');
+            const guide = $('#pwaSpotlightGuide');
+            const btnInstall = $('#btnPwaSpotlightInstall');
+            const btnLater = $('#btnPwaSpotlightLater');
+            const btnClose = $('#btnClosePwaSpotlight');
+
+            if (badge) {
+                badge.textContent = U.isIOS ? 'App iPhone / iPad' : (isMobile ? 'App Mobile PWA' : 'App Bureau PC');
+            }
+            if (desc) {
+                desc.textContent = isMobile
+                    ? 'Ajoutez OpenChat sur votre écran d\'accueil pour discuter en plein écran et partager photos ou fichiers en 1 tap.'
+                    : 'Installez OpenChat directement sur votre PC pour l\'ouvrir comme une vraie application rapide, dédiée et sans onglets encombrés.';
+            }
+
+            if (btnClose) btnClose.addEventListener('click', () => this.dismissPwaSpotlight(true));
+            if (btnLater) btnLater.addEventListener('click', () => this.dismissPwaSpotlight(true));
+            if (btnInstall) {
+                btnInstall.addEventListener('click', async () => {
+                    if (this.installPrompt) {
+                        const promptEvent = this.installPrompt;
+                        this.installPrompt = null;
+                        promptEvent.prompt();
+                        try {
+                            const choice = await promptEvent.userChoice;
+                            if (choice && choice.outcome === 'accepted') {
+                                this.dismissPwaSpotlight(true);
+                            }
+                        } catch (e) { /* ignore */ }
+                        return;
+                    }
+                    if (guide) {
+                        guide.hidden = false;
+                        if (U.isIOS) {
+                            guide.innerHTML = '<strong>Sur iPhone / iPad :</strong><br>1. Touchez le bouton <strong>Partager ⬆️</strong> en bas de Safari.<br>2. Sélectionnez <strong>« Sur l\'écran d\'accueil »</strong> puis <strong>Ajouter</strong>.';
+                        } else if (isMobile) {
+                            guide.innerHTML = '<strong>Sur mobile :</strong><br>Ouvrez le menu du navigateur <strong>⋮</strong> en haut à droite puis touchez <strong>« Installer l\'application »</strong> ou <strong>« Ajouter à l\'écran d\'accueil »</strong>.';
+                        } else {
+                            guide.innerHTML = '<strong>Sur PC :</strong><br>Cliquez sur l\'icône d\'installation <strong>⊕ / 📥</strong> à droite de la barre d\'adresse, ou ouvrez le menu <strong>⋮ → Installer OpenChat</strong>.';
+                        }
+                    } else {
+                        this.install();
+                    }
+                });
+            }
+
+            // Show gently after initial paint so chat opens instantaneously first
+            setTimeout(() => {
+                if (U.isStandalone || store.get('openchat_pwa_prompt_seen') === '1') return;
+                if (this.authRequired || this.publicAccessRequired) return;
+                box.hidden = false;
+            }, 1300);
+        }
+
+        dismissPwaSpotlight(persist = true) {
+            const box = $('#pwaSpotlight');
+            if (box) box.hidden = true;
+            if (persist) store.set('openchat_pwa_prompt_seen', '1');
         }
 
         async install() {
@@ -3589,7 +3661,7 @@
                             if (isNelson) {
                                 this.isNelsonAdmin = true;
                                 this.publicAccessRequired = false;
-                                $$('#btnAdminPublicCode, #btnHeaderAdminCode, #menuAdminPublicCode').forEach((el) => el.style.display = '');
+                                $$('#btnAdminPublicCode, #btnHeaderAdminCode, #menuAdminPublicCode, #btnAdminDashboard, #menuAdminDashboard').forEach((el) => el.style.display = '');
                             }
 
                             this.renderProfile();
