@@ -105,11 +105,12 @@ if ($action === 'update_profile') {
     // Handle avatar photo file upload if sent as multipart/form-data
     if (!empty($_FILES['avatar']) && ($_FILES['avatar']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
         require_once __DIR__ . '/../includes/Uploader.php';
-        $up = Uploader::handleUpload($_FILES['avatar']);
-        if (!$up['success']) {
-            Config::jsonResponse(['success' => false, 'error' => $up['error'] ?? 'Erreur lors de l\'envoi de la photo.'], 400);
+        try {
+            $up = Uploader::store($_FILES['avatar'], 'image');
+            $avatarUrl = (string)($up['file_url'] ?? $up['url'] ?? '');
+        } catch (Throwable $e) {
+            Config::jsonResponse(['success' => false, 'error' => $e->getMessage() ?: 'Erreur lors de l\'envoi de la photo.'], 400);
         }
-        $avatarUrl = (string)$up['url'];
     } elseif (isset($data['avatar_url'])) {
         $avatarUrl = (string)$data['avatar_url'];
     }
