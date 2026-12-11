@@ -391,6 +391,10 @@
         searchUsers(query) {
             return json(`api/rooms.php?action=search_users&q=${encodeURIComponent(query)}`);
         },
+        chatList(codes = [], user = '') {
+            const c = Array.isArray(codes) ? codes.join(',') : String(codes || '');
+            return json(`api/rooms.php?action=chat_list&codes=${encodeURIComponent(c)}&user=${encodeURIComponent(user)}`);
+        },
         linkPreview(url) {
             return json(`api/link_preview.php?url=${encodeURIComponent(url)}`);
         },
@@ -406,6 +410,40 @@
             },
             logout() {
                 return json('api/auth.php', { method: 'POST', body: JSON.stringify({ action: 'logout' }) });
+            },
+            updateProfile({ username, bio, avatar_color, avatarFile, clear_avatar } = {}) {
+                if (avatarFile) {
+                    const fd = new FormData();
+                    fd.append('action', 'update_profile');
+                    if (username !== undefined) fd.append('username', username);
+                    if (bio !== undefined) fd.append('bio', bio);
+                    if (avatar_color !== undefined) fd.append('avatar_color', avatar_color);
+                    fd.append('avatar', avatarFile, avatarFile.name || 'avatar.jpg');
+                    return json('api/auth.php', { method: 'POST', body: fd });
+                }
+                return json('api/auth.php', {
+                    method: 'POST',
+                    body: JSON.stringify({ action: 'update_profile', username, bio, avatar_color, clear_avatar: !!clear_avatar })
+                });
+            }
+        },
+        call: {
+            status(room) {
+                return json(`api/call.php?code=${encodeURIComponent(room)}`);
+            },
+            join(payload) {
+                return json('api/call.php', { method: 'POST', body: JSON.stringify({ action: 'join', ...payload }) });
+            },
+            leave(room_code, peer_id) {
+                return json('api/call.php', { method: 'POST', body: JSON.stringify({ action: 'leave', room_code, peer_id }) });
+            },
+            poll(room_code, peer_id, since_id = 0, muted = null) {
+                const body = { action: 'poll', room_code, peer_id, since_id };
+                if (muted !== null) body.muted = !!muted;
+                return json('api/call.php', { method: 'POST', body: JSON.stringify(body) });
+            },
+            signal(room_code, peer_id, to_peer, type, payload) {
+                return json('api/call.php', { method: 'POST', body: JSON.stringify({ action: 'signal', room_code, peer_id, to_peer, type, payload }) });
             }
         },
 
@@ -439,6 +477,56 @@
                 xhr.send(fd);
             });
             return { promise, abort: () => xhr.abort() };
+        }
+    };
+
+    // ------------------------------------------------------------------
+    // Local Media Cache (Cache API) — instant in-app open after download
+    // ------------------------------------------------------------------
+    const MEDIA_CACHE_NAME = 'openchat-media-v1';
+    const mediaBlobUrls = new Map();
+    const cachedIndex = new Set(OC.store.json('openchat_cached_media', []));
+
+    function persistCachedIndex() {
+        OC.store.setJson('openchat_cached_media', Array.from(cachedIndex).slice(-200));
+    }
+
+    OC.mediaCache = {
+        isCached(url) {
+            return !!url && cachedIndex.has(url);
+        },
+        async getOrFetchBlobUrl(url, name = 'fichier') {
+            if (!url) return '';
+            if (mediaBlobUrls.has(url)) return mediaBlobUrls.get(url);
+            const fetchUrl = U.inlineUrl(url, name);
+            if ('caches' in window) {
+                try {
+                    const cache = await caches.open(MEDIA_CACHE_NAME);
+                    let resp = await cache.match(url);
+                    if (!resp) {
+                        resp = await fetch(fetchUrl, { credentials: 'same-origin' });
+                        if (resp && resp.ok) {
+                            await cache.put(url, resp.clone());
+                            cachedIndex.add(url);
+                            persistCachedIndex();
+                        }
+                    } else {
+                        cachedIndex.add(url);
+                    }
+                    if (resp && resp.ok) {
+                        const blob = await resp.blob();
+                        const bUrl = URL.createObjectURL(blob);
+                        mediaBlobUrls.set(url, bUrl);
+                        return bUrl;
+                    }
+                } catch (e) { /* fallback to direct inlineUrl */ }
+            }
+            return fetchUrl;
+        },
+        async cacheAndMark(url, name = 'fichier') {
+            if (!url) return false;
+            const bUrl = await this.getOrFetchBlobUrl(url, name);
+            return !!bUrl;
         }
     };
 

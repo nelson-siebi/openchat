@@ -39,7 +39,7 @@
     --safe-r: env(safe-area-inset-right, 0px);
 
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --spring: cubic-bezier(0.16, 1, 0.3, 1);
 
     color-scheme: dark;
 }
@@ -2445,14 +2445,6 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 [data-theme="light"] .pwa-spotlight-card {
     box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(16, 185, 129, 0.18);
 }
-.pwa-spotlight-card::before {
-    content: '';
-    position: absolute;
-    inset: 0 0 auto 0;
-    height: 3px;
-    background: linear-gradient(90deg, var(--brand), #38bdf8);
-    opacity: 0.9;
-}
 .pwa-spotlight-close {
     position: absolute;
     top: 10px;
@@ -2564,3 +2556,551 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
         border-radius: 18px;
     }
 }
+
+/* ------------------------------------------------------------------ */
+/* Mobile Long-Press Hardening (no OS copy hijack on touch hold)       */
+/* ------------------------------------------------------------------ */
+@media (hover: none), (pointer: coarse) {
+    .messages .bubble,
+    .messages .bubble-text,
+    .messages .msg-row {
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* WhatsApp-Style Home & Live Conversations List                       */
+/* ------------------------------------------------------------------ */
+.avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
+    display: block;
+}
+.avatar {
+    overflow: hidden;
+}
+
+/* Mobile view switching: home = full-screen chat list, chat = full-screen room */
+@media (max-width: 899px) {
+    .app[data-view="home"] .sidebar {
+        position: relative;
+        inset: auto;
+        width: 100%;
+        transform: none;
+        box-shadow: none;
+        border-right: 0;
+        z-index: 1;
+    }
+    .app[data-view="home"] .chat,
+    .app[data-view="home"] .wa-desktop-empty,
+    .app[data-view="home"] #btnCloseSidebar {
+        display: none !important;
+    }
+}
+
+/* Desktop split-pane: home = sidebar + calm empty canvas */
+@media (min-width: 900px) {
+    .app[data-view="home"] .chat {
+        display: none;
+    }
+}
+.wa-desktop-empty {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    background: var(--chat-bg);
+}
+.wa-desktop-empty-inner {
+    max-width: 420px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+}
+.wa-desktop-logo {
+    border-radius: 20px;
+    box-shadow: 0 12px 28px -10px rgba(0, 0, 0, 0.35);
+}
+.wa-desktop-empty-inner h1 {
+    margin: 4px 0 0;
+    font-size: 26px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+}
+.wa-desktop-empty-inner p {
+    margin: 0;
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: var(--text-2);
+}
+.wa-desktop-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+/* WhatsApp Conversation Rows */
+.wa-chat-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.wa-chat-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    transition: background 0.14s;
+    position: relative;
+}
+.wa-chat-item:hover { background: var(--bg-hover); }
+.wa-chat-item.active { background: var(--brand-soft); }
+.wa-chat-avatar-wrap {
+    position: relative;
+    flex: none;
+}
+.wa-chat-online-dot {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--brand);
+    border: 2px solid var(--bg);
+}
+.wa-chat-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.wa-chat-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+.wa-chat-title {
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.wa-chat-time {
+    font-size: 11.5px;
+    color: var(--text-3);
+    flex: none;
+    font-variant-numeric: tabular-nums;
+}
+.wa-chat-item.has-unread .wa-chat-time {
+    color: var(--brand);
+    font-weight: 700;
+}
+.wa-chat-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.wa-chat-preview {
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.wa-chat-preview.is-typing,
+.wa-chat-preview.is-call {
+    color: var(--brand);
+    font-weight: 650;
+}
+.wa-tick {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    color: var(--text-3);
+}
+.wa-tick .ic { width: 15px; height: 15px; }
+.wa-tick.is-read { color: #38bdf8; }
+.wa-unread-badge {
+    min-width: 21px;
+    height: 21px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 800;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+}
+.wa-empty-hint {
+    margin: 14px 8px 6px;
+    padding: 16px 14px;
+    border-radius: 14px;
+    border: 1px dashed var(--border-strong);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+.wa-empty-hint p {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-3);
+    line-height: 1.45;
+}
+
+/* ------------------------------------------------------------------ */
+/* Profile Photo Picker                                                */
+/* ------------------------------------------------------------------ */
+.profile-avatar-picker {
+    position: relative;
+    flex: none;
+}
+.avatar-edit-badge {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--brand);
+    color: #fff;
+    border: 2px solid var(--bg-elev);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+}
+.avatar-edit-badge:hover { background: var(--brand-600); }
+
+/* ------------------------------------------------------------------ */
+/* In-App File / Video / PDF Viewer & Cached Badge                     */
+/* ------------------------------------------------------------------ */
+.file-cached-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--brand);
+    background: var(--brand-soft);
+    padding: 2px 7px;
+    border-radius: 999px;
+    margin-left: 6px;
+}
+.file-viewer-modal .file-viewer-card {
+    width: min(920px, 96vw);
+    height: min(88vh, 820px);
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: var(--shadow-pop);
+}
+.file-viewer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+}
+.file-viewer-meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+.file-viewer-meta strong {
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.file-viewer-meta span {
+    font-size: 12px;
+    color: var(--text-3);
+}
+.file-viewer-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+}
+.file-viewer-stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    overflow: auto;
+    padding: 12px;
+}
+.file-viewer-stage video,
+.file-viewer-stage img {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 12px;
+    outline: none;
+}
+.file-viewer-stage iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 10px;
+    background: #fff;
+}
+.file-viewer-stage pre {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 16px;
+    overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text);
+    background: var(--bg-elev);
+    border-radius: 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* ------------------------------------------------------------------ */
+/* Group Voice Calls (Banner, Overlay, Speaking Rings, Mini Pill)      */
+/* ------------------------------------------------------------------ */
+.call-banner {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--brand-soft);
+    border-bottom: 1px solid rgba(16, 185, 129, 0.25);
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 650;
+    z-index: 16;
+}
+.call-banner[hidden] { display: none !important; }
+.call-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-banner-pulse {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--brand);
+    flex: none;
+    animation: blink 1.3s infinite;
+}
+.call-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 110;
+    background: rgba(8, 12, 16, 0.86);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+.call-overlay[hidden] { display: none !important; }
+.call-card {
+    width: min(560px, 100%);
+    max-height: 90vh;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: var(--shadow-pop);
+}
+.call-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border);
+}
+.call-head-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+.call-head-info strong { font-size: 16px; font-weight: 800; }
+.call-head-info span { font-size: 12.5px; color: var(--brand); font-weight: 650; font-variant-numeric: tabular-nums; }
+.call-count-pill {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background: var(--bg-elev-2);
+    font-size: 13px;
+    font-weight: 750;
+    display: grid;
+    place-items: center;
+}
+.call-grid {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px 18px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 18px;
+    align-content: center;
+}
+.call-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 10px;
+    border-radius: 16px;
+    background: var(--bg-elev-2);
+    border: 2px solid transparent;
+    transition: border-color 0.15s, transform 0.15s;
+}
+.call-tile.is-speaking {
+    border-color: var(--brand);
+    transform: translateY(-2px);
+}
+.call-tile-avatar {
+    width: 64px;
+    height: 64px;
+    font-size: 22px;
+}
+.call-tile-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    text-align: center;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.call-tile-muted {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--danger-soft);
+    color: var(--danger);
+    display: grid;
+    place-items: center;
+}
+.call-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 16px 20px calc(18px + var(--safe-b));
+    border-top: 1px solid var(--border);
+}
+.call-ctrl-btn {
+    min-width: 92px;
+    height: 52px;
+    padding: 0 18px;
+    border-radius: 999px;
+    background: var(--bg-elev-2);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 700;
+    transition: background 0.15s, transform 0.12s;
+}
+.call-ctrl-btn:active { transform: scale(0.96); }
+.call-ctrl-btn.is-muted { background: var(--danger-soft); color: var(--danger); }
+.call-ctrl-end { background: var(--danger); color: #fff; }
+.call-ctrl-end:hover { background: #dc2626; }
+
+.call-mini-pill {
+    position: fixed;
+    top: calc(var(--header-h) + 10px + var(--safe-t));
+    right: 16px;
+    z-index: 95;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    border-radius: 999px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 750;
+    box-shadow: 0 10px 24px -6px rgba(16, 185, 129, 0.55);
+}
+.call-mini-pill[hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------ */
+/* Guest Account Conversion Modal                                      */
+/* ------------------------------------------------------------------ */
+.guest-prompt-body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0 6px 6px;
+}
+.guest-prompt-icon {
+    width: 60px;
+    height: 60px;
+    border-radius: 16px;
+    background: var(--brand-soft);
+    display: grid;
+    place-items: center;
+    margin-bottom: 12px;
+}
+.guest-prompt-icon img { border-radius: 11px; }
+.guest-prompt-body h2 { margin: 0 0 8px; font-size: 20px; font-weight: 800; }
+.guest-perks-list {
+    list-style: none;
+    padding: 12px 14px;
+    margin: 8px 0 0;
+    width: 100%;
+    text-align: left;
+    background: var(--bg-elev-2);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13.5px;
+    color: var(--text);
+}
+.guest-perks-list li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.guest-perks-list .ic { color: var(--brand); flex: none; }

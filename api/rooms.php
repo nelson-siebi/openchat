@@ -180,6 +180,19 @@ if ($method === 'GET') {
         ]);
     }
 
+    if ($action === 'chat_list') {
+        $authUser = Database::getAuthUser();
+        $me = trim((string)($_GET['user'] ?? ''));
+        $codesRaw = trim((string)($_GET['codes'] ?? ''));
+        $codes = $codesRaw !== '' ? array_filter(explode(',', $codesRaw)) : [];
+        $chats = Database::getChatList($codes, $me, $authUser);
+        Config::jsonResponse([
+            'success' => true,
+            'chats' => $chats,
+            'server_time' => gmdate('Y-m-d H:i:s')
+        ]);
+    }
+
     $code = trim($_GET['code'] ?? '');
     if (empty($code)) {
         Config::jsonResponse(['success' => false, 'error' => 'Code de salon manquant.'], 400);

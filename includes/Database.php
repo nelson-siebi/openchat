@@ -170,7 +170,38 @@ class Database
             if (!in_array('is_admin', $userCols, true)) {
                 $db->exec("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0");
             }
+            if (!in_array('avatar_url', $userCols, true)) {
+                $db->exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT NULL");
+            }
+            if (!in_array('bio', $userCols, true)) {
+                $db->exec("ALTER TABLE users ADD COLUMN bio TEXT DEFAULT NULL");
+            }
         }
+
+        // Group Voice Call signaling tables (WebRTC)
+        $db->exec("
+            CREATE TABLE IF NOT EXISTS call_participants (
+                room_code TEXT NOT NULL,
+                peer_id TEXT NOT NULL,
+                username TEXT NOT NULL,
+                avatar_color TEXT NOT NULL DEFAULT '#10b981',
+                avatar_url TEXT DEFAULT NULL,
+                muted INTEGER DEFAULT 0,
+                joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (room_code, peer_id)
+            );
+            CREATE TABLE IF NOT EXISTS call_signals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                room_code TEXT NOT NULL,
+                from_peer TEXT NOT NULL,
+                to_peer TEXT NOT NULL,
+                type TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_call_signals_target ON call_signals (room_code, to_peer, id);
+        ");
 
         if (!in_array('user_sessions', $tables, true)) {
             $db->exec("
@@ -784,7 +815,7 @@ class Database
                     last_seen = CURRENT_TIMESTAMP
             ");
         } else {
-            $stmt = $db->prepare("UPDATE room_presence SET typing_at = NULL WHERE room_code = :room AND username = :user");
+            $stmt = $db->prepare("UPDATE room_presence SET typing_at = NULL WHERE room_code = :room AND LOWER(username) = LOWER(:user)");
         }
         $stmt->execute([':room' => $roomCode, ':user' => $username]);
     }
@@ -797,7 +828,7 @@ class Database
             SELECT username FROM room_presence
             WHERE room_code = :room AND typing_at IS NOT NULL
               AND typing_at > strftime('%Y-%m-%d %H:%M:%f', 'now', '-6 seconds')
-              AND username != :me
+              AND LOWER(username) != LOWER(:me)
             ORDER BY typing_at DESC LIMIT 5
         ");
         $stmt->execute([':room' => $roomCode, ':me' => $excludeUser]);
@@ -832,7 +863,7 @@ class Database
         $stmt = $db->prepare("
             SELECT p.username, p.avatar_color, p.last_seen, p.joined_at,
                    CAST((strftime('%s', 'now') - strftime('%s', p.last_seen)) AS INTEGER) AS seconds_ago,
-                   u.is_admin, u.avatar_color AS user_color
+                   u.is_admin, u.avatar_color AS user_color, u.avatar_url, u.bio
             FROM room_presence p
             LEFT JOIN users u ON LOWER(u.username) = LOWER(p.username)
             WHERE p.room_code = :room AND p.last_seen >= datetime('now', '-86400 seconds')
@@ -859,6 +890,8 @@ class Database
             $members[] = [
                 'username' => $u,
                 'avatar_color' => $row['user_color'] ?: $row['avatar_color'],
+                'avatar_url' => $row['avatar_url'] ?? null,
+                'bio' => $row['bio'] ?? null,
                 'is_online' => $isOnline,
                 'is_admin' => $isAdmin,
                 'seconds_ago' => (int)$row['seconds_ago'],
@@ -935,7 +968,7 @@ class Database
         $username = trim($username);
         if ($username === '') return null;
         $db = self::getConnection();
-        $stmt = $db->prepare("SELECT id, username, email, avatar_color, is_admin, last_login, created_at FROM users WHERE LOWER(username) = LOWER(:u) LIMIT 1");
+        $stmt = $db->prepare("SELECT id, username, email, avatar_color, avatar_url, bio, is_admin, last_login, created_at FROM users WHERE LOWER(username) = LOWER(:u) LIMIT 1");
         $stmt->execute([':u' => $username]);
         $row = $stmt->fetch();
         if ($row) {
@@ -953,7 +986,7 @@ class Database
         }
         $db = self::getConnection();
         $stmt = $db->prepare("
-            SELECT id, username, email, avatar_color, is_admin, last_login
+            SELECT id, username, email, avatar_color, avatar_url, bio, is_admin, last_login
             FROM users
             WHERE username LIKE :q OR (email IS NOT NULL AND email LIKE :q)
             ORDER BY last_login DESC
@@ -1093,6 +1126,8 @@ class Database
                 'id' => $userId,
                 'username' => $user['username'],
                 'avatar_color' => $user['avatar_color'] ?? '#10b981',
+                'avatar_url' => $user['avatar_url'] ?? null,
+                'bio' => $user['bio'] ?? null,
                 'email' => $user['email'],
                 'is_admin' => $isAdmin
             ]
@@ -1117,7 +1152,7 @@ class Database
 
         $db = self::getConnection();
         $stmt = $db->prepare("
-            SELECT u.id, u.username, u.email, u.avatar_color, u.is_admin, u.created_at
+            SELECT u.id, u.username, u.email, u.avatar_color, u.avatar_url, u.bio, u.is_admin, u.created_at
             FROM user_sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token = :t AND s.expires_at > CURRENT_TIMESTAMP
@@ -1129,6 +1164,73 @@ class Database
             $row['is_admin'] = (int)($row['is_admin'] ?? 0) === 1 || self::isNelsonAdmin($row);
         }
         return $row ?: null;
+    }
+
+    public static function updateUserProfile(int $userId, ?string $newUsername = null, ?string $bio = null, ?string $avatarColor = null, ?string $avatarUrl = null, bool $clearAvatar = false): array
+    {
+        $db = self::getConnection();
+        $curStmt = $db->prepare("SELECT id, username, email, avatar_color, avatar_url, bio, is_admin FROM users WHERE id = :id LIMIT 1");
+        $curStmt->execute([':id' => $userId]);
+        $cur = $curStmt->fetch();
+        if (!$cur) {
+            return ['success' => false, 'error' => 'Compte introuvable.'];
+        }
+
+        $oldUsername = (string)$cur['username'];
+        $finalUsername = $oldUsername;
+        if ($newUsername !== null && trim($newUsername) !== '') {
+            $cand = mb_substr(trim(strip_tags($newUsername)), 0, 32);
+            if (mb_strlen($cand) < 2) {
+                return ['success' => false, 'error' => 'Le nom doit contenir au moins 2 caractères.'];
+            }
+            if (strcasecmp($cand, $oldUsername) !== 0) {
+                $chk = $db->prepare("SELECT id FROM users WHERE LOWER(username) = LOWER(:u) AND id != :id LIMIT 1");
+                $chk->execute([':u' => $cand, ':id' => $userId]);
+                if ($chk->fetch()) {
+                    return ['success' => false, 'error' => 'Ce nom d\'utilisateur est déjà pris.'];
+                }
+            }
+            $finalUsername = $cand;
+        }
+
+        $finalBio = $bio !== null ? mb_substr(trim(strip_tags($bio)), 0, 120) : ($cur['bio'] ?? null);
+        $finalColor = ($avatarColor !== null && preg_match('/^#[0-9a-f]{6}$/i', $avatarColor)) ? $avatarColor : ($cur['avatar_color'] ?? '#10b981');
+        $finalAvatar = $clearAvatar ? null : ($avatarUrl !== null ? self::sanitizeFileUrl($avatarUrl) : ($cur['avatar_url'] ?? null));
+
+        $upd = $db->prepare("UPDATE users SET username = :u, bio = :b, avatar_color = :c, avatar_url = :a WHERE id = :id");
+        $upd->execute([
+            ':u' => $finalUsername,
+            ':b' => $finalBio,
+            ':c' => $finalColor,
+            ':a' => $finalAvatar,
+            ':id' => $userId
+        ]);
+
+        // Keep room_presence in sync if username or color changed
+        if (strcasecmp($finalUsername, $oldUsername) !== 0) {
+            try {
+                $db->prepare("UPDATE room_presence SET username = :nu, avatar_color = :c WHERE LOWER(username) = LOWER(:ou)")
+                    ->execute([':nu' => $finalUsername, ':c' => $finalColor, ':ou' => $oldUsername]);
+            } catch (Throwable $e) {
+                // Ignore unique collision if new name already present
+            }
+        } else {
+            $db->prepare("UPDATE room_presence SET avatar_color = :c WHERE LOWER(username) = LOWER(:ou)")
+                ->execute([':c' => $finalColor, ':ou' => $oldUsername]);
+        }
+
+        return [
+            'success' => true,
+            'user' => [
+                'id' => $userId,
+                'username' => $finalUsername,
+                'email' => $cur['email'],
+                'avatar_color' => $finalColor,
+                'avatar_url' => $finalAvatar,
+                'bio' => $finalBio,
+                'is_admin' => (int)($cur['is_admin'] ?? 0) === 1 || self::isNelsonAdmin($cur)
+            ]
+        ];
     }
 
     public static function deleteSession(?string $token): void
@@ -1531,5 +1633,327 @@ class Database
         $stmt = $db->prepare("DELETE FROM messages WHERE id = :id");
         $stmt->execute([':id' => $messageId]);
         return $stmt->rowCount() > 0;
+    }
+
+    // =========================================================================
+    // WHATSAPP-STYLE CONVERSATIONS LIST (WITH PREVIEWS, UNREAD, READ TICKS)
+    // =========================================================================
+
+    public static function getChatList(array $requestedCodes, string $me, ?array $authUser = null): array
+    {
+        $db = self::getConnection();
+        $meClean = mb_substr(trim(strip_tags($me)), 0, 32);
+        if ($authUser && !empty($authUser['username'])) {
+            $meClean = (string)$authUser['username'];
+        }
+
+        // Always include 'public'
+        $codesSet = ['public' => true];
+
+        // Add any valid requested codes from client's recent list
+        foreach ($requestedCodes as $c) {
+            $sc = self::sanitizeCode((string)$c);
+            if ($sc !== '') {
+                $codesSet[$sc] = true;
+            }
+        }
+
+        // If authenticated, also include all DMs involving this user & rooms created by this user
+        if ($authUser && !empty($authUser['username'])) {
+            $uLower = strtolower((string)$authUser['username']);
+            $uId = (int)$authUser['id'];
+            $dmStmt = $db->prepare("
+                SELECT code FROM rooms
+                WHERE (code LIKE 'dm-%' AND (LOWER(title) LIKE :p1 OR LOWER(title) LIKE :p2))
+                   OR created_by_user_id = :uid
+                ORDER BY last_activity DESC
+                LIMIT 50
+            ");
+            $dmStmt->execute([
+                ':p1' => 'dm:' . $uLower . ':%',
+                ':p2' => '%:' . $uLower,
+                ':uid' => $uId
+            ]);
+            foreach ($dmStmt->fetchAll(PDO::FETCH_COLUMN) as $c) {
+                $codesSet[(string)$c] = true;
+            }
+        }
+
+        $codes = array_keys($codesSet);
+        if (empty($codes)) {
+            $codes = ['public'];
+        }
+
+        $placeholders = implode(',', array_fill(0, count($codes), '?'));
+        $roomStmt = $db->prepare("SELECT * FROM rooms WHERE code IN ({$placeholders})");
+        $roomStmt->execute($codes);
+        $roomRows = $roomStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $roomsByCode = [];
+        foreach ($roomRows as $r) {
+            $roomsByCode[$r['code']] = $r;
+        }
+        if (!isset($roomsByCode['public'])) {
+            $roomsByCode['public'] = self::getOrCreateRoom('public', 'Salon Public Général');
+        }
+
+        $out = [];
+        foreach ($roomsByCode as $code => $room) {
+            $isPublic = ($code === 'public');
+            $isDm = str_starts_with($code, 'dm-');
+
+            // Skip DMs if not logged in
+            if ($isDm && !$authUser) {
+                continue;
+            }
+
+            $displayTitle = $isPublic ? 'Salon public' : (string)($room['title'] ?: $code);
+            $dmTarget = '';
+            $avatarUrl = null;
+            $avatarColor = $isPublic ? '#10b981' : '#6366f1';
+
+            if ($isDm && !empty($room['title']) && str_starts_with((string)$room['title'], 'DM:')) {
+                $parts = explode(':', substr((string)$room['title'], 3));
+                if (count($parts) >= 2) {
+                    $uCurrent = strtolower($meClean);
+                    $targetName = ($uCurrent === strtolower($parts[0])) ? $parts[1] : $parts[0];
+                    $tUser = self::getUserByName($targetName);
+                    if ($tUser) {
+                        $dmTarget = (string)$tUser['username'];
+                        $avatarColor = (string)($tUser['avatar_color'] ?? '#6366f1');
+                        $avatarUrl = $tUser['avatar_url'] ?? null;
+                    } else {
+                        $dmTarget = $targetName;
+                    }
+                    $displayTitle = $dmTarget ?: 'Discussion privée';
+                }
+            }
+
+            // Latest non-peer_joined message
+            $lastStmt = $db->prepare("
+                SELECT id, sender, type, content, file_name, created_at
+                FROM messages
+                WHERE room_code = :room AND type != 'peer_joined'
+                ORDER BY id DESC
+                LIMIT 1
+            ");
+            $lastStmt->execute([':room' => $code]);
+            $lastMsg = $lastStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
+            // My last read ID in this room
+            $myLastReadId = 0;
+            if ($meClean !== '') {
+                $mrStmt = $db->prepare("
+                    SELECT COALESCE(MAX(last_read_id), 0)
+                    FROM room_presence
+                    WHERE room_code = :room AND LOWER(username) = LOWER(:me)
+                ");
+                $mrStmt->execute([':room' => $code, ':me' => $meClean]);
+                $myLastReadId = (int)$mrStmt->fetchColumn();
+            }
+
+            // Unread count (messages after myLastReadId, not sent by me, not system/peer_joined)
+            $unreadCount = 0;
+            if ($lastMsg) {
+                $uStmt = $db->prepare("
+                    SELECT COUNT(*)
+                    FROM messages
+                    WHERE room_code = :room
+                      AND id > :rid
+                      AND type NOT IN ('system', 'peer_joined')
+                      AND LOWER(sender) != LOWER(:me)
+                ");
+                $uStmt->execute([':room' => $code, ':rid' => $myLastReadId, ':me' => $meClean]);
+                $unreadCount = (int)$uStmt->fetchColumn();
+            }
+
+            // Read status on last message if sent by me
+            $lastMsgOut = null;
+            if ($lastMsg) {
+                $isMine = ($meClean !== '' && strcasecmp((string)$lastMsg['sender'], $meClean) === 0);
+                $readStatus = 'sent';
+                if ($isMine) {
+                    $peerMaxRead = self::getRoomMaxReadId($code, $meClean);
+                    $peerCount = self::getPeerCount($code, $meClean);
+                    if ($peerMaxRead >= (int)$lastMsg['id']) {
+                        $readStatus = 'read';
+                    } elseif ($peerCount > 0) {
+                        $readStatus = 'delivered';
+                    }
+                }
+                $lastMsgOut = [
+                    'id' => (int)$lastMsg['id'],
+                    'sender' => (string)$lastMsg['sender'],
+                    'type' => (string)$lastMsg['type'],
+                    'content' => mb_substr((string)$lastMsg['content'], 0, 140),
+                    'file_name' => $lastMsg['file_name'] ?? null,
+                    'created_at' => (string)$lastMsg['created_at'],
+                    'is_mine' => $isMine,
+                    'read_status' => $readStatus
+                ];
+            }
+
+            $onlineStmt = $db->prepare("
+                SELECT COUNT(DISTINCT LOWER(username))
+                FROM room_presence
+                WHERE room_code = :room AND last_seen >= datetime('now', '-45 seconds')
+            ");
+            $onlineStmt->execute([':room' => $code]);
+            $onlineCount = (int)$onlineStmt->fetchColumn();
+
+            $typing = self::getTyping($code, $meClean);
+            $activeCallCount = self::callGetActiveCount($code);
+
+            $out[] = [
+                'code' => $code,
+                'title' => $displayTitle,
+                'is_public' => $isPublic,
+                'is_dm' => $isDm,
+                'dm_target' => $dmTarget,
+                'avatar_color' => $avatarColor,
+                'avatar_url' => $avatarUrl,
+                'online_count' => $onlineCount,
+                'unread_count' => $unreadCount,
+                'typing_users' => $typing,
+                'active_call_count' => $activeCallCount,
+                'last_message' => $lastMsgOut,
+                'last_activity' => $lastMsg ? (string)$lastMsg['created_at'] : (string)($room['last_activity'] ?? $room['created_at'] ?? '')
+            ];
+        }
+
+        // Sort: public pinned first OR by latest activity descending (with public always pinned at top like WhatsApp pinned chat)
+        usort($out, function (array $a, array $b): int {
+            if ($a['is_public'] !== $b['is_public']) {
+                return $a['is_public'] ? -1 : 1;
+            }
+            return strcmp((string)$b['last_activity'], (string)$a['last_activity']);
+        });
+
+        return $out;
+    }
+
+    // =========================================================================
+    // GROUP VOICE CALLS (WEBRTC SIGNALING)
+    // =========================================================================
+
+    public static function callPruneStale(): void
+    {
+        $db = self::getConnection();
+        $db->exec("DELETE FROM call_participants WHERE last_seen < datetime('now', '-25 seconds')");
+        $db->exec("DELETE FROM call_signals WHERE created_at < datetime('now', '-60 seconds')");
+    }
+
+    public static function callJoin(string $roomCode, string $peerId, string $username, string $avatarColor = '#10b981', ?string $avatarUrl = null): array
+    {
+        $roomCode = self::sanitizeCode($roomCode);
+        $peerId = preg_replace('/[^a-zA-Z0-9_-]/', '', $peerId);
+        $username = mb_substr(trim(strip_tags($username)), 0, 32) ?: 'Invité';
+        self::callPruneStale();
+
+        $db = self::getConnection();
+        $stmt = $db->prepare("
+            INSERT INTO call_participants (room_code, peer_id, username, avatar_color, avatar_url, muted, joined_at, last_seen)
+            VALUES (:room, :peer, :user, :color, :avatar, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT(room_code, peer_id) DO UPDATE SET
+                username = excluded.username,
+                avatar_color = excluded.avatar_color,
+                avatar_url = excluded.avatar_url,
+                last_seen = CURRENT_TIMESTAMP
+        ");
+        $stmt->execute([
+            ':room' => $roomCode,
+            ':peer' => $peerId,
+            ':user' => $username,
+            ':color' => $avatarColor,
+            ':avatar' => self::sanitizeFileUrl($avatarUrl)
+        ]);
+        return self::callGetParticipants($roomCode);
+    }
+
+    public static function callLeave(string $roomCode, string $peerId): void
+    {
+        $roomCode = self::sanitizeCode($roomCode);
+        $peerId = preg_replace('/[^a-zA-Z0-9_-]/', '', $peerId);
+        $db = self::getConnection();
+        $db->prepare("DELETE FROM call_participants WHERE room_code = :room AND peer_id = :peer")
+           ->execute([':room' => $roomCode, ':peer' => $peerId]);
+        $db->prepare("DELETE FROM call_signals WHERE room_code = :room AND (from_peer = :peer OR to_peer = :peer)")
+           ->execute([':room' => $roomCode, ':peer' => $peerId]);
+    }
+
+    public static function callHeartbeat(string $roomCode, string $peerId, ?bool $muted = null): array
+    {
+        $roomCode = self::sanitizeCode($roomCode);
+        $peerId = preg_replace('/[^a-zA-Z0-9_-]/', '', $peerId);
+        self::callPruneStale();
+        $db = self::getConnection();
+        if ($muted !== null) {
+            $db->prepare("UPDATE call_participants SET last_seen = CURRENT_TIMESTAMP, muted = :m WHERE room_code = :room AND peer_id = :peer")
+               ->execute([':m' => $muted ? 1 : 0, ':room' => $roomCode, ':peer' => $peerId]);
+        } else {
+            $db->prepare("UPDATE call_participants SET last_seen = CURRENT_TIMESTAMP WHERE room_code = :room AND peer_id = :peer")
+               ->execute([':room' => $roomCode, ':peer' => $peerId]);
+        }
+        return self::callGetParticipants($roomCode);
+    }
+
+    public static function callGetParticipants(string $roomCode): array
+    {
+        $roomCode = self::sanitizeCode($roomCode);
+        self::callPruneStale();
+        $stmt = self::getConnection()->prepare("
+            SELECT peer_id, username, avatar_color, avatar_url, muted, joined_at
+            FROM call_participants
+            WHERE room_code = :room
+            ORDER BY joined_at ASC
+        ");
+        $stmt->execute([':room' => $roomCode]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public static function callGetActiveCount(string $roomCode): int
+    {
+        $roomCode = self::sanitizeCode($roomCode);
+        $stmt = self::getConnection()->prepare("
+            SELECT COUNT(*) FROM call_participants
+            WHERE room_code = :room AND last_seen >= datetime('now', '-25 seconds')
+        ");
+        $stmt->execute([':room' => $roomCode]);
+        return (int)$stmt->fetchColumn();
+    }
+
+    public static function callSendSignal(string $roomCode, string $fromPeer, string $toPeer, string $type, string $payload): int
+    {
+        $roomCode = self::sanitizeCode($roomCode);
+        $fromPeer = preg_replace('/[^a-zA-Z0-9_-]/', '', $fromPeer);
+        $toPeer = preg_replace('/[^a-zA-Z0-9_-]/', '', $toPeer);
+        $db = self::getConnection();
+        $stmt = $db->prepare("
+            INSERT INTO call_signals (room_code, from_peer, to_peer, type, payload)
+            VALUES (:room, :from, :to, :type, :payload)
+        ");
+        $stmt->execute([
+            ':room' => $roomCode,
+            ':from' => $fromPeer,
+            ':to' => $toPeer,
+            ':type' => $type,
+            ':payload' => $payload
+        ]);
+        return (int)$db->lastInsertId();
+    }
+
+    public static function callPollSignals(string $roomCode, string $toPeer, int $sinceId = 0): array
+    {
+        $roomCode = self::sanitizeCode($roomCode);
+        $toPeer = preg_replace('/[^a-zA-Z0-9_-]/', '', $toPeer);
+        $stmt = self::getConnection()->prepare("
+            SELECT id, from_peer, to_peer, type, payload
+            FROM call_signals
+            WHERE room_code = :room AND to_peer = :to AND id > :sid
+            ORDER BY id ASC
+            LIMIT 100
+        ");
+        $stmt->execute([':room' => $roomCode, ':to' => $toPeer, ':sid' => $sinceId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 }

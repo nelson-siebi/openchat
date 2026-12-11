@@ -93,6 +93,35 @@ if ($action === 'logout') {
     Config::jsonResponse(['success' => true]);
 }
 
+if ($action === 'update_profile') {
+    $user = Database::getAuthUser();
+    if (!$user) {
+        Config::jsonResponse(['success' => false, 'error' => 'Connectez-vous pour enregistrer votre profil sur le serveur.'], 401);
+    }
+
+    $avatarUrl = null;
+    $clearAvatar = !empty($data['clear_avatar']) || !empty($_POST['clear_avatar']);
+
+    // Handle avatar photo file upload if sent as multipart/form-data
+    if (!empty($_FILES['avatar']) && ($_FILES['avatar']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+        require_once __DIR__ . '/../includes/Uploader.php';
+        $up = Uploader::handleUpload($_FILES['avatar']);
+        if (!$up['success']) {
+            Config::jsonResponse(['success' => false, 'error' => $up['error'] ?? 'Erreur lors de l\'envoi de la photo.'], 400);
+        }
+        $avatarUrl = (string)$up['url'];
+    } elseif (isset($data['avatar_url'])) {
+        $avatarUrl = (string)$data['avatar_url'];
+    }
+
+    $newUsername = isset($data['username']) ? (string)$data['username'] : (isset($_POST['username']) ? (string)$_POST['username'] : null);
+    $bio = isset($data['bio']) ? (string)$data['bio'] : (isset($_POST['bio']) ? (string)$_POST['bio'] : null);
+    $avatarColor = isset($data['avatar_color']) ? (string)$data['avatar_color'] : (isset($_POST['avatar_color']) ? (string)$_POST['avatar_color'] : null);
+
+    $res = Database::updateUserProfile((int)$user['id'], $newUsername, $bio, $avatarColor, $avatarUrl, $clearAvatar);
+    Config::jsonResponse($res, $res['success'] ? 200 : 400);
+}
+
 if ($action === 'me') {
     $user = Database::getAuthUser();
     $isAdmin = Database::isNelsonAdmin($user);

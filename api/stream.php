@@ -69,6 +69,7 @@ $maxDuration = 25; // seconds before gentle reconnect
 $lastTyping = null;
 $lastMaxReadId = -1;
 $lastPeerCount = -1;
+$lastCallCount = -1;
 $lastPing = time();
 
 while (time() - $startTime < $maxDuration) {
@@ -116,13 +117,20 @@ while (time() - $startTime < $maxDuration) {
         $sent = true;
     }
 
+    $curCallCount = Database::callGetActiveCount($roomCode);
+    if ($curCallCount !== $lastCallCount) {
+        $lastCallCount = $curCallCount;
+        sse('call_state', ['active_count' => $curCallCount]);
+        $sent = true;
+    }
+
     if (!$sent && time() - $lastPing >= 10) {
         echo ": ping\n\n";
         flush();
         $lastPing = time();
     }
 
-    usleep(700000); // 700ms poll interval on server side
+    usleep(400000); // 400ms poll interval for fast typing & read receipts
 }
 
 // Tell client to reconnect

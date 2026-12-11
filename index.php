@@ -13,8 +13,10 @@ $authUser = Database::getAuthUser();
 $isNelsonAdmin = Database::isNelsonAdmin($authUser);
 $hasPublicAccess = Database::hasPublicAccess($authUser);
 
-// Active room (default is 'public')
-$requestedCode = isset($_GET['code']) && trim((string)$_GET['code']) !== '' ? Database::sanitizeCode((string)$_GET['code']) : 'public';
+// Determine WhatsApp-style home list vs active chat room
+$hasExplicitCode = isset($_GET['code']) && trim((string)$_GET['code']) !== '';
+$isHomeList = !$hasExplicitCode;
+$requestedCode = $hasExplicitCode ? Database::sanitizeCode((string)$_GET['code']) : 'public';
 if ($requestedCode === '') {
     $requestedCode = 'public';
 }
@@ -26,6 +28,7 @@ $isDmRoom = str_starts_with($roomCode, 'dm-');
 $isRoomProtected = Database::isRoomProtected($roomCode);
 $dmTargetUser = '';
 $dmTargetUserColor = '#6366f1';
+$dmTargetAvatarUrl = '';
 if ($isDmRoom && !empty($room['title']) && str_starts_with($room['title'], 'DM:')) {
     $parts = explode(':', substr($room['title'], 3));
     if (count($parts) >= 2) {
@@ -35,6 +38,7 @@ if ($isDmRoom && !empty($room['title']) && str_starts_with($room['title'], 'DM:'
         if ($tUser) {
             $dmTargetUser = $tUser['username'];
             $dmTargetUserColor = $tUser['avatar_color'] ?? '#6366f1';
+            $dmTargetAvatarUrl = (string)($tUser['avatar_url'] ?? '');
         } else {
             $dmTargetUser = $targetName;
         }
@@ -43,10 +47,10 @@ if ($isDmRoom && !empty($room['title']) && str_starts_with($room['title'], 'DM:'
 $roomDisplayTitle = $isPublicRoom 
     ? 'Salon public' 
     : ($isDmRoom 
-        ? ($dmTargetUser ? 'Discussion avec ' . $dmTargetUser : 'Discussion privée') 
+        ? ($dmTargetUser ? $dmTargetUser : 'Discussion privée') 
         : (!empty($room['title']) && $room['title'] !== 'Salon ' . strtoupper($roomCode) ? $room['title'] : $roomCode));
-$authRequired = ($isDmRoom && !$authUser);
-$publicAccessRequired = ($isPublicRoom && !Database::hasPublicAccess($authUser));
+$authRequired = (!$isHomeList && $isDmRoom && !$authUser);
+$publicAccessRequired = (!$isHomeList && $isPublicRoom && !Database::hasPublicAccess($authUser));
 
 $pageTitle = $isPublicRoom 
     ? 'OpenChat - Messagerie Instantanée & Partage PWA' 
@@ -265,10 +269,13 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
         <symbol id="i-home" viewBox="0 0 24 24"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></symbol>
         <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></symbol>
         <symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+        <symbol id="i-phone-call" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+        <symbol id="i-phone-off" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91M23 1 1 23"/></symbol>
+        <symbol id="i-mic-off" viewBox="0 0 24 24"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></symbol>
     </defs>
 </svg>
 
-<div class="app" id="app" data-room="<?= $e($roomCode) ?>" data-public="<?= $isPublicRoom ? '1' : '0' ?>" data-share-url="<?= $e($shareUrl) ?>">
+<div class="app" id="app" data-view="<?= $isHomeList ? 'home' : 'chat' ?>" data-room="<?= $e($roomCode) ?>" data-public="<?= $isPublicRoom ? '1' : '0' ?>" data-share-url="<?= $e($shareUrl) ?>">
 
     <!-- ============================ SIDEBAR ============================ -->
     <aside class="sidebar" id="sidebar" aria-label="Salons">
@@ -307,16 +314,29 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
             </button>
         </div>
 
-        <nav class="room-list" id="roomList">
-            <a href="index.php?code=public" class="room-item <?= $isPublicRoom ? 'active' : '' ?>" data-code="public">
-                <span class="room-avatar room-avatar-public"><svg class="ic"><use href="#i-globe"/></svg></span>
-                <span class="room-item-body">
-                    <span class="room-item-title">Salon public</span>
-                    <span class="room-item-sub">Ouvert à tous, en direct</span>
-                </span>
-            </a>
-            <div class="room-list-label">Salons récents</div>
-            <div id="recentRooms" class="recent-rooms"></div>
+        <nav class="room-list" id="roomList" aria-label="Liste des discussions">
+            <div class="room-list-label">Discussions</div>
+            <div id="waChatList" class="wa-chat-list">
+                <a href="index.php?code=public" class="wa-chat-item <?= (!$isHomeList && $isPublicRoom) ? 'active' : '' ?>" data-code="public">
+                    <span class="room-avatar room-avatar-public"><svg class="ic"><use href="#i-globe"/></svg></span>
+                    <span class="wa-chat-body">
+                        <span class="wa-chat-top">
+                            <span class="wa-chat-title">Salon public</span>
+                            <span class="wa-chat-time"></span>
+                        </span>
+                        <span class="wa-chat-bottom">
+                            <span class="wa-chat-preview">Ouvert à tous, en direct</span>
+                        </span>
+                    </span>
+                </a>
+            </div>
+            <div id="recentRooms" class="recent-rooms" hidden></div>
+            <div id="waEmptyPrivateHint" class="wa-empty-hint" hidden>
+                <p>Aucune discussion privée pour le moment.</p>
+                <button type="button" class="btn btn-soft btn-xs" data-open="roomModal" data-tab="create">
+                    <svg class="ic ic-xs"><use href="#i-chat-plus"/></svg> Nouvelle discussion
+                </button>
+            </div>
         </nav>
 
         <div class="sidebar-foot">
@@ -352,17 +372,39 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
     </aside>
     <div class="scrim" id="sidebarScrim"></div>
 
+    <!-- ============================ DESKTOP HOME CANVAS (WhatsApp Web style) ============================ -->
+    <?php if ($isHomeList): ?>
+    <section class="wa-desktop-empty" id="waDesktopEmpty" aria-label="Accueil OpenChat">
+        <div class="wa-desktop-empty-inner">
+            <img src="assets/icons/icon.svg" alt="OpenChat" width="68" height="68" class="wa-desktop-logo">
+            <h1>OpenChat</h1>
+            <p>Sélectionnez une discussion à gauche pour commencer à échanger, lancer un appel vocal de groupe ou partager vos fichiers instantanément.</p>
+            <div class="wa-desktop-actions">
+                <a href="index.php?code=public" class="btn btn-primary">
+                    <svg class="ic ic-sm"><use href="#i-globe"/></svg> Ouvrir le Salon public
+                </a>
+                <button type="button" class="btn btn-soft" data-open="roomModal" data-tab="create">
+                    <svg class="ic ic-sm"><use href="#i-chat-plus"/></svg> Nouveau salon privé
+                </button>
+            </div>
+        </div>
+    </section>
+    <?php endif; ?>
+
     <!-- ============================ CHAT ============================ -->
     <main class="chat" id="chat">
         <header class="chat-header">
-            <button type="button" class="icon-btn only-mobile" id="btnOpenSidebar" aria-label="Menu des salons">
-                <svg class="ic"><use href="#i-menu"/></svg>
+            <a href="index.php" class="icon-btn only-mobile" id="btnBackToChats" aria-label="Retour aux discussions" title="Discussions">
+                <svg class="ic"><use href="#i-arrow-left"/></svg>
                 <span class="header-unread-dot" id="sidebarUnreadDot" hidden></span>
+            </a>
+            <button type="button" class="icon-btn" id="btnOpenSidebar" aria-label="Menu des salons" hidden>
+                <svg class="ic"><use href="#i-menu"/></svg>
             </button>
 
             <button type="button" class="room-ident" data-open="membersModal" title="Infos du salon">
                 <span class="room-avatar <?= $isPublicRoom ? 'room-avatar-public' : ($isDmRoom ? 'room-avatar-dm' : '') ?>" id="headerRoomAvatar"<?= ($isDmRoom && $dmTargetUser) ? ' style="background-color:' . $e($dmTargetUserColor) . '"' : '' ?>>
-                    <?php if ($isPublicRoom): ?><svg class="ic"><use href="#i-globe"/></svg><?php elseif ($isDmRoom): ?><?= $dmTargetUser ? $e(strtoupper(mb_substr($dmTargetUser, 0, 2))) : '<svg class="ic"><use href="#i-user"/></svg>' ?><?php else: ?><?= $e(strtoupper(mb_substr($roomCode, 0, 2))) ?><?php endif; ?>
+                    <?php if ($isPublicRoom): ?><svg class="ic"><use href="#i-globe"/></svg><?php elseif ($isDmRoom && $dmTargetAvatarUrl): ?><img src="<?= $e($dmTargetAvatarUrl) ?>" alt="" class="avatar-img"><?php elseif ($isDmRoom): ?><?= $dmTargetUser ? $e(strtoupper(mb_substr($dmTargetUser, 0, 2))) : '<svg class="ic"><use href="#i-user"/></svg>' ?><?php else: ?><?= $e(strtoupper(mb_substr($roomCode, 0, 2))) ?><?php endif; ?>
                 </span>
                 <span class="room-ident-body">
                     <span class="room-ident-title">
@@ -374,6 +416,9 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
             </button>
 
             <div class="header-actions">
+                <button type="button" class="icon-btn" id="btnStartCall" title="Appel vocal de groupe" aria-label="Appel vocal">
+                    <svg class="ic"><use href="#i-phone-call"/></svg>
+                </button>
                 <button type="button" class="icon-btn" id="btnHeaderAdminCode" title="Gérer le code d'accès public" style="<?= $isNelsonAdmin ? '' : 'display:none;' ?>">
                     <svg class="ic" style="color: #f59e0b;"><use href="#i-key"/></svg>
                 </button>
@@ -402,6 +447,14 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                 </div>
             </div>
         </header>
+
+        <!-- Active Group Voice Call Banner -->
+        <div class="call-banner" id="callBanner" hidden>
+            <span class="call-banner-pulse"></span>
+            <svg class="ic ic-sm"><use href="#i-phone-call"/></svg>
+            <span class="call-banner-text" id="callBannerText">Appel vocal en cours</span>
+            <button type="button" class="btn btn-primary btn-xs" id="btnJoinCallBanner">Rejoindre</button>
+        </div>
 
         <div class="notif-banner" id="notifBanner" hidden>
             <svg class="ic"><use href="#i-bell"/></svg>
@@ -731,19 +784,31 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
             <section class="settings-section">
                 <h3>Profil</h3>
                 <div class="profile-edit">
-                    <span class="avatar avatar-lg" id="settingsAvatar">?</span>
+                    <div class="profile-avatar-picker">
+                        <span class="avatar avatar-lg" id="settingsAvatar">?</span>
+                        <button type="button" class="avatar-edit-badge" id="btnChangeAvatar" title="Changer ma photo" aria-label="Changer ma photo">
+                            <svg class="ic ic-xs"><use href="#i-camera"/></svg>
+                        </button>
+                        <input type="file" id="inputAvatarPhoto" accept="image/*" hidden>
+                    </div>
                     <div class="profile-edit-fields">
                         <label class="field">
                             <input type="text" id="settingsName" maxlength="24" placeholder="Votre pseudo" autocomplete="nickname">
                         </label>
-                        <div class="swatches" id="avatarSwatches">
-                            <button type="button" class="swatch" data-color="#10b981" style="--c:#10b981" aria-label="Émeraude"></button>
-                            <button type="button" class="swatch" data-color="#3b82f6" style="--c:#3b82f6" aria-label="Bleu"></button>
-                            <button type="button" class="swatch" data-color="#8b5cf6" style="--c:#8b5cf6" aria-label="Violet"></button>
-                            <button type="button" class="swatch" data-color="#ec4899" style="--c:#ec4899" aria-label="Rose"></button>
-                            <button type="button" class="swatch" data-color="#f59e0b" style="--c:#f59e0b" aria-label="Ambre"></button>
-                            <button type="button" class="swatch" data-color="#06b6d4" style="--c:#06b6d4" aria-label="Cyan"></button>
-                            <button type="button" class="swatch" data-color="#ef4444" style="--c:#ef4444" aria-label="Rouge"></button>
+                        <label class="field" style="margin-top: 8px;">
+                            <input type="text" id="settingsBio" maxlength="100" placeholder="Votre statut / bio (ex: Disponible)">
+                        </label>
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px;">
+                            <div class="swatches" id="avatarSwatches">
+                                <button type="button" class="swatch" data-color="#10b981" style="--c:#10b981" aria-label="Émeraude"></button>
+                                <button type="button" class="swatch" data-color="#3b82f6" style="--c:#3b82f6" aria-label="Bleu"></button>
+                                <button type="button" class="swatch" data-color="#8b5cf6" style="--c:#8b5cf6" aria-label="Violet"></button>
+                                <button type="button" class="swatch" data-color="#ec4899" style="--c:#ec4899" aria-label="Rose"></button>
+                                <button type="button" class="swatch" data-color="#f59e0b" style="--c:#f59e0b" aria-label="Ambre"></button>
+                                <button type="button" class="swatch" data-color="#06b6d4" style="--c:#06b6d4" aria-label="Cyan"></button>
+                                <button type="button" class="swatch" data-color="#ef4444" style="--c:#ef4444" aria-label="Rouge"></button>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-xs" id="btnRemoveAvatar" hidden>Retirer photo</button>
                         </div>
                     </div>
                 </div>
@@ -1028,6 +1093,88 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
     </div>
 </div>
 
+<!-- ============================ IN-APP FILE / VIDEO / PDF VIEWER ============================ -->
+<div class="modal file-viewer-modal" id="fileViewerModal" role="dialog" aria-modal="true" aria-labelledby="fileViewerTitle" hidden>
+    <div class="file-viewer-card">
+        <div class="file-viewer-head">
+            <div class="file-viewer-meta">
+                <strong id="fileViewerTitle">Fichier</strong>
+                <span id="fileViewerSub"></span>
+            </div>
+            <div class="file-viewer-actions">
+                <a class="icon-btn" id="btnFileViewerDownload" download title="Télécharger sur l'appareil" aria-label="Télécharger">
+                    <svg class="ic"><use href="#i-download"/></svg>
+                </a>
+                <button type="button" class="icon-btn" id="btnCloseFileViewer" data-close aria-label="Fermer">
+                    <svg class="ic"><use href="#i-x"/></svg>
+                </button>
+            </div>
+        </div>
+        <div class="file-viewer-stage" id="fileViewerStage"></div>
+    </div>
+</div>
+
+<!-- ============================ GROUP VOICE CALL OVERLAY & MINI PILL ============================ -->
+<div class="call-overlay" id="callOverlay" role="dialog" aria-modal="true" aria-label="Appel vocal de groupe" hidden>
+    <div class="call-card">
+        <div class="call-head">
+            <button type="button" class="icon-btn" id="btnCallMinimize" title="Réduire pour discuter" aria-label="Réduire">
+                <svg class="ic"><use href="#i-chevron-down"/></svg>
+            </button>
+            <div class="call-head-info">
+                <strong id="callRoomName">Appel vocal</strong>
+                <span id="callTimer">Connexion…</span>
+            </div>
+            <span class="call-count-pill" id="callParticipantCount">1</span>
+        </div>
+        <div class="call-grid" id="callGrid"></div>
+        <div class="call-controls">
+            <button type="button" class="call-ctrl-btn" id="btnCallMute" aria-pressed="false" title="Couper le micro">
+                <svg class="ic" id="iconCallMic"><use href="#i-mic"/></svg>
+                <span id="labelCallMic">Micro</span>
+            </button>
+            <button type="button" class="call-ctrl-btn call-ctrl-end" id="btnCallHangup" title="Quitter l'appel">
+                <svg class="ic"><use href="#i-phone-off"/></svg>
+                <span>Raccrocher</span>
+            </button>
+        </div>
+    </div>
+</div>
+
+<button type="button" class="call-mini-pill" id="callMiniPill" hidden>
+    <span class="call-banner-pulse"></span>
+    <svg class="ic ic-sm"><use href="#i-phone-call"/></svg>
+    <span id="callMiniText">Appel · 0:00</span>
+</button>
+<div id="callAudioSink" style="display:none;" aria-hidden="true"></div>
+
+<!-- ============================ GUEST ACCOUNT PROMPT MODAL ============================ -->
+<div class="modal" id="guestPromptModal" role="dialog" aria-modal="true" aria-labelledby="guestPromptTitle" hidden>
+    <div class="modal-card" style="max-width: 410px; text-align: center;">
+        <div class="modal-grabber"></div>
+        <div class="modal-head" style="justify-content: flex-end; margin-bottom: 0;">
+            <button type="button" class="icon-btn" id="btnDismissGuestPrompt" data-close aria-label="Fermer"><svg class="ic"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="guest-prompt-body">
+            <div class="guest-prompt-icon">
+                <img src="assets/icons/icon.svg" alt="OpenChat" width="44" height="44">
+            </div>
+            <h2 id="guestPromptTitle">Profitez de tout OpenChat</h2>
+            <p class="modal-text">Créez un compte gratuit en 10 secondes ou connectez-vous pour débloquer toute l'expérience :</p>
+            <ul class="guest-perks-list">
+                <li><svg class="ic ic-sm"><use href="#i-check"/></svg> Discussions privées 1-à-1 avec les membres</li>
+                <li><svg class="ic ic-sm"><use href="#i-check"/></svg> Historique conservé (non vidé après 24h)</li>
+                <li><svg class="ic ic-sm"><use href="#i-check"/></svg> Photo de profil, bio et synchronisation multi-appareils</li>
+            </ul>
+            <div style="display:flex; flex-direction:column; gap:8px; margin-top: 16px;">
+                <button type="button" class="btn btn-primary btn-block" id="btnGuestGoRegister">Créer un compte gratuit</button>
+                <button type="button" class="btn btn-soft btn-block" id="btnGuestGoLogin">J'ai déjà un compte</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btnGuestLater">Continuer en invité</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- ============================ FIRST-VISIT PWA SPOTLIGHT ============================ -->
 <aside class="pwa-spotlight" id="pwaSpotlight" role="dialog" aria-label="Installer l'application OpenChat" hidden>
     <div class="pwa-spotlight-card">
@@ -1066,11 +1213,13 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 
 <script>
     window.OPENCHAT = {
+        isHomeList: <?= $isHomeList ? 'true' : 'false' ?>,
         room: <?= json_encode($roomCode) ?>,
         isPublic: <?= $isPublicRoom ? 'true' : 'false' ?>,
         isDm: <?= $isDmRoom ? 'true' : 'false' ?>,
         dmTarget: <?= json_encode($dmTargetUser) ?>,
         dmTargetColor: <?= json_encode($dmTargetUserColor) ?>,
+        dmTargetAvatarUrl: <?= json_encode($dmTargetAvatarUrl) ?>,
         roomTitle: <?= json_encode($roomDisplayTitle) ?>,
         shareUrl: <?= json_encode($shareUrl, JSON_UNESCAPED_SLASHES) ?>,
         maxFileMb: <?= (int)Config::MAX_FILE_SIZE_MB ?>,
@@ -1083,6 +1232,7 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 </script>
 <script src="<?= $asset('assets/js/core.js') ?>" defer></script>
 <script src="<?= $asset('assets/js/media.js') ?>" defer></script>
+<script src="<?= $asset('assets/js/call.js') ?>" defer></script>
 <script src="<?= $asset('assets/js/app.js') ?>" defer></script>
 </body>
 </html>
