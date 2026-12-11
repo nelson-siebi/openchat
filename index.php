@@ -119,7 +119,7 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
     <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
     <link rel="icon" type="image/svg+xml" href="assets/icons/icon.svg">
 
-    <!-- Apply saved theme before first paint (no flash) -->
+    <!-- Apply saved theme & exact mobile viewport height before first paint (no flash, never clips composer) -->
     <script>
         (function () {
             try {
@@ -129,6 +129,13 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                 var bubble = localStorage.getItem('openchat_bubble_color');
                 if (bubble && /^#[0-9a-f]{6}$/i.test(bubble)) document.documentElement.style.setProperty('--bubble-mine', bubble);
             } catch (e) {}
+            function syncViewportHeight() {
+                var h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+                if (h && h > 100) document.documentElement.style.setProperty('--app-h', Math.round(h) + 'px');
+            }
+            syncViewportHeight();
+            window.addEventListener('resize', syncViewportHeight);
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', syncViewportHeight);
         })();
     </script>
 

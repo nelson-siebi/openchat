@@ -5,7 +5,7 @@
  * - Notification clicks focus/open the right room
  */
 
-const VERSION = 'v2.0.1';
+const VERSION = 'v3.1.0';
 const CACHE_NAME = `openchat-${VERSION}`;
 const SHARE_CACHE = 'openchat-share';
 const STATIC_ASSETS = [
@@ -14,6 +14,7 @@ const STATIC_ASSETS = [
     'assets/css/app.css',
     'assets/js/core.js',
     'assets/js/media.js',
+    'assets/js/call.js',
     'assets/js/app.js',
     'assets/js/qrcode.min.js',
     'assets/icons/icon.svg',
