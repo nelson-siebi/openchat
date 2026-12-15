@@ -197,6 +197,8 @@
                 });
                 this.startPresence();
                 if (this.voiceCall) this.voiceCall.refreshBanner();
+            } else if (this.isHomeList) {
+                this.handleIncomingShare();
             }
 
             this.checkPairing();
@@ -3767,9 +3769,18 @@
                 </div>`;
 
             const rooms = [];
-            if (!this.isPublic) rooms.push({ code: this.room, label: `${this.room}`, sub: 'Salon actuel' });
-            rooms.push({ code: 'public', label: 'Salon public', sub: 'Visible par tout le monde' });
-            this.recentRooms().filter((r) => r.code !== this.room).slice(0, 8).forEach((r) => rooms.push({ code: r.code, label: r.code, sub: r.at ? `Visité ${U.ago(r.at)}` : 'Salon privé' }));
+            const seen = new Set();
+            const addRoom = (code, label, sub) => {
+                if (!code || seen.has(code)) return;
+                seen.add(code);
+                rooms.push({ code, label, sub });
+            };
+            if (!this.isHomeList && !this.isPublic) addRoom(this.room, this.roomTitle || this.room, 'Salon actuel');
+            addRoom('public', 'Salon public', 'Visible par tout le monde');
+            (this._waChats || []).forEach((c) => {
+                if (c.code !== 'public') addRoom(c.code, c.title || c.code, c.is_dm ? 'Discussion privée' : 'Salon privé');
+            });
+            this.recentRooms().slice(0, 8).forEach((r) => addRoom(r.code, r.targetUser || r.title || r.code, r.at ? `Visité ${U.ago(r.at)}` : 'Salon privé'));
 
             const box = $('#shareRooms');
             box.innerHTML = rooms.map((r) => `
@@ -3801,7 +3812,7 @@
             const ps = this.pendingShare;
             if (!ps) return;
             ps.used = true;
-            if (code === this.room) {
+            if (!this.isHomeList && code === this.room) {
                 await this.closeOverlay('shareModal');
                 this.applyShare(ps.payload, ps.source);
                 this.pendingShare = null;
