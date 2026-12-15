@@ -5510,7 +5510,23 @@ code {
 /* ------------------------------------------------------------------ */
 /* Clean WhatsApp Home Header Avatar + Floating Action Button (+)      */
 /* ------------------------------------------------------------------ */
-.sidebar { position: relative; }
+@media (min-width: 900px) {
+    .sidebar { position: relative; }
+}
+@media (max-width: 899px) {
+    .app[data-view="chat"] .sidebar:not(.open) {
+        position: fixed;
+        inset: 0 auto 0 0;
+        transform: translateX(-102%);
+        pointer-events: none;
+    }
+    .app[data-view="chat"] .sidebar.open {
+        position: fixed;
+        inset: 0 auto 0 0;
+        transform: none;
+        pointer-events: auto;
+    }
+}
 .header-avatar-btn {
     width: 38px;
     height: 38px;
