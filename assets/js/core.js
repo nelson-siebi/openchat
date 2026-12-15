@@ -495,33 +495,49 @@
         isCached(url) {
             return !!url && cachedIndex.has(url);
         },
+        async getCachedBlob(url) {
+            if (!url || !('caches' in window)) return null;
+            try {
+                const cache = await caches.open(MEDIA_CACHE_NAME);
+                const resp = await cache.match(url);
+                if (resp && resp.ok) {
+                    cachedIndex.add(url);
+                    return await resp.blob();
+                }
+            } catch (e) { /* ignore */ }
+            return null;
+        },
+        async getOrFetchBlob(url, name = 'fichier') {
+            if (!url) return null;
+            const cached = await this.getCachedBlob(url);
+            if (cached) return cached;
+            const fetchUrl = U.inlineUrl(url, name);
+            try {
+                const resp = await fetch(fetchUrl, { credentials: 'same-origin' });
+                if (!resp || !resp.ok) return null;
+                if ('caches' in window) {
+                    try {
+                        const cache = await caches.open(MEDIA_CACHE_NAME);
+                        await cache.put(url, resp.clone());
+                        cachedIndex.add(url);
+                        persistCachedIndex();
+                    } catch (e) { /* ignore quota */ }
+                }
+                return await resp.blob();
+            } catch (e) {
+                return null;
+            }
+        },
         async getOrFetchBlobUrl(url, name = 'fichier') {
             if (!url) return '';
             if (mediaBlobUrls.has(url)) return mediaBlobUrls.get(url);
-            const fetchUrl = U.inlineUrl(url, name);
-            if ('caches' in window) {
-                try {
-                    const cache = await caches.open(MEDIA_CACHE_NAME);
-                    let resp = await cache.match(url);
-                    if (!resp) {
-                        resp = await fetch(fetchUrl, { credentials: 'same-origin' });
-                        if (resp && resp.ok) {
-                            await cache.put(url, resp.clone());
-                            cachedIndex.add(url);
-                            persistCachedIndex();
-                        }
-                    } else {
-                        cachedIndex.add(url);
-                    }
-                    if (resp && resp.ok) {
-                        const blob = await resp.blob();
-                        const bUrl = URL.createObjectURL(blob);
-                        mediaBlobUrls.set(url, bUrl);
-                        return bUrl;
-                    }
-                } catch (e) { /* fallback to direct inlineUrl */ }
+            const blob = await this.getOrFetchBlob(url, name);
+            if (blob) {
+                const bUrl = URL.createObjectURL(blob);
+                mediaBlobUrls.set(url, bUrl);
+                return bUrl;
             }
-            return fetchUrl;
+            return U.inlineUrl(url, name);
         },
         async cacheAndMark(url, name = 'fichier') {
             if (!url) return false;

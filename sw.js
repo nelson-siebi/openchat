@@ -5,7 +5,7 @@
  * - Notification clicks focus/open the right room
  */
 
-const VERSION = 'v3.2.0';
+const VERSION = 'v3.3.0';
 const CACHE_NAME = `openchat-${VERSION}`;
 const SHARE_CACHE = 'openchat-share';
 const STATIC_ASSETS = [

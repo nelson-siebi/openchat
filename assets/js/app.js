@@ -186,6 +186,9 @@
             this.bindPublicAccess();
             this.bindAdminPublicCode();
             this.bindMembers();
+            this.bindMultiSelect();
+            this.bindInChatSearch();
+            this.bindStarred();
             this.startChatListSync();
             this.setupGuestPrompt();
 
@@ -3171,6 +3174,9 @@
                 const url = this.fileUrlOf(m);
                 switch (b.dataset.ctx) {
                     case 'reply': this.setReply(m); break;
+                    case 'select': this.enterSelectMode(m.id); break;
+                    case 'forward': this.openForwardModal([m]); break;
+                    case 'star': this.toggleStar(m); break;
                     case 'edit': this.startEdit(m); break;
                     case 'delete': this.confirmDelete(m); break;
                     case 'copy': OC.copy(this.copyTextOf(m), 'Copié'); break;
@@ -3212,12 +3218,17 @@
             const editBtn = menu.querySelector('[data-ctx="edit"]');
             const delBtn = menu.querySelector('[data-ctx="delete"]');
             if (editBtn) editBtn.hidden = !(isMine && !isDel && (m.type === 'text' || m.type === 'link' || this.captionOf(m)));
-            if (delBtn) delBtn.hidden = !(isMine && !isDel);
+            if (delBtn) delBtn.hidden = !((isMine || this.isNelsonAdmin) && !isDel);
+
+            const starLbl = $('#ctxStarLabel');
+            if (starLbl) starLbl.textContent = this.isStarred(m.id) ? 'Retirer des favoris' : 'Ajouter aux favoris';
+            const fwdBtn = menu.querySelector('[data-ctx="forward"]');
+            if (fwdBtn) fwdBtn.hidden = isDel;
 
             menu.querySelector('[data-ctx="copy"]').hidden = !copyText;
             $('#ctxCopyLabel').textContent = (m.type === 'text' || this.captionOf(m)) ? 'Copier le texte' : 'Copier le lien';
             menu.querySelector('[data-ctx="download"]').hidden = !(hasFile || m.type === 'album');
-            menu.querySelector('[data-ctx="open"]').hidden = m.type !== 'file';
+            menu.querySelector('[data-ctx="open"]').hidden = !hasFile;
 
             this.els.ctxBackdrop.hidden = false;
             $$('.bubble.ctx-active').forEach((b) => b.classList.remove('ctx-active'));
@@ -3278,6 +3289,7 @@
             const title = $('#fileViewerTitle');
             const sub = $('#fileViewerSub');
             const dlBtn = $('#btnFileViewerDownload');
+            const shBtn = $('#btnFileViewerShare');
             if (!modal || !stage) {
                 window.open(U.inlineUrl(url, name), '_blank', 'noopener');
                 return;
@@ -3288,6 +3300,9 @@
             if (dlBtn) {
                 dlBtn.href = U.downloadUrl(url, name);
                 dlBtn.download = name;
+            }
+            if (shBtn) {
+                shBtn.onclick = () => this.shareFile(url, name, '');
             }
             stage.innerHTML = '<span class="spinner"></span>';
             this.openModal('fileViewerModal');
@@ -3388,28 +3403,44 @@
         async shareFile(url, name, text) {
             if (!url) return;
             const remote = url;
+            const fileName = name || 'fichier';
+
+            // 1. Try cached local Blob first (instant <5ms -> preserves mobile Web Share user gesture!)
             if (navigator.share && navigator.canShare) {
-                try {
-                    const res = await fetch(U.inlineUrl(remote, name));
-                    if (res.ok) {
-                        const blob = await res.blob();
-                        if (blob.size < 50 * 1024 * 1024) {
-                            const type = blob.type && blob.type !== 'application/octet-stream' ? blob.type : this.guessMime(name);
-                            const file = new File([blob], name || 'fichier', { type });
-                            if (navigator.canShare({ files: [file] })) {
-                                await navigator.share({ files: [file], title: name, text: text || undefined });
+                let blob = OC.mediaCache ? await OC.mediaCache.getCachedBlob(remote) : null;
+                let fetchedFresh = false;
+                if (!blob) {
+                    toast('Préparation du fichier pour le partage…', { duration: 2200 });
+                    blob = OC.mediaCache ? await OC.mediaCache.getOrFetchBlob(remote, fileName) : null;
+                    fetchedFresh = true;
+                }
+                if (blob && blob.size < 50 * 1024 * 1024) {
+                    const type = blob.type && blob.type !== 'application/octet-stream' ? blob.type : this.guessMime(fileName);
+                    const file = new File([blob], fileName, { type });
+                    if (navigator.canShare({ files: [file] })) {
+                        try {
+                            await navigator.share({ files: [file], title: fileName, text: text || undefined });
+                            return;
+                        } catch (e) {
+                            if (e && e.name === 'AbortError') return;
+                            // If gesture expired while fetching from network, offer 1-tap instant retry from cache!
+                            if (fetchedFresh && e && e.name === 'NotAllowedError') {
+                                toast('Fichier téléchargé et prêt à partager', {
+                                    type: 'ok',
+                                    duration: 8000,
+                                    action: { label: 'Partager', fn: () => this.shareFile(remote, fileName, text) }
+                                });
                                 return;
                             }
                         }
                     }
-                } catch (e) {
-                    if (e && e.name === 'AbortError') return;
                 }
             }
+
             const shareable = /^https?:/i.test(remote) ? remote : this.shareUrl;
             if (navigator.share) {
                 try {
-                    await navigator.share({ title: name || 'OpenChat', text: text || name || '', url: shareable });
+                    await navigator.share({ title: fileName || 'OpenChat', text: text || fileName || '', url: shareable });
                     return;
                 } catch (e) {
                     if (e && e.name === 'AbortError') return;
@@ -3420,8 +3451,8 @@
 
         async shareMessage(m) {
             const url = this.fileUrlOf(m);
-            if (url && ['image', 'video', 'audio', 'file'].includes(m.type)) {
-                this.shareFile(url, m.file_name, this.captionOf(m));
+            if (url && ['image', 'video', 'audio', 'voice', 'file'].includes(m.type)) {
+                this.shareFile(url, m.file_name || (m.type === 'voice' ? 'vocal.webm' : 'fichier'), this.captionOf(m));
                 return;
             }
             if (m.type === 'album') {
@@ -3439,6 +3470,367 @@
                 }
             }
             OC.copy(text, 'Texte copié — collez-le où vous voulez');
+        }
+
+        // ==============================================================
+        // Multi-Select Mode & Forward Messages
+        // ==============================================================
+        bindMultiSelect() {
+            this.selectedIds = new Set();
+            this.selecting = false;
+
+            const box = this.els.messages;
+            if (box) {
+                box.addEventListener('click', (e) => {
+                    if (!this.selecting) return;
+                    const row = e.target.closest('.msg-row');
+                    if (!row || !row._msg || !row._msg.id) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.toggleSelectId(row._msg.id);
+                }, true);
+            }
+
+            const btnCancel = $('#btnSelCancel');
+            const btnCopy = $('#btnSelCopy');
+            const btnShare = $('#btnSelShare');
+            const btnDownload = $('#btnSelDownload');
+            const btnDelete = $('#btnSelDelete');
+            const btnForward = $('#btnSelForward');
+
+            if (btnCancel) btnCancel.addEventListener('click', () => this.exitSelectMode());
+            if (btnCopy) btnCopy.addEventListener('click', () => {
+                const msgs = this.getSelectedMessages();
+                if (!msgs.length) return;
+                const text = msgs.length === 1
+                    ? this.copyTextOf(msgs[0])
+                    : msgs.map((m) => `[${m.sender}] ${this.copyTextOf(m)}`).join('\n');
+                OC.copy(text, `${msgs.length} message(s) copié(s)`);
+                this.exitSelectMode();
+            });
+            if (btnShare) btnShare.addEventListener('click', async () => {
+                const msgs = this.getSelectedMessages();
+                if (!msgs.length) return;
+                if (msgs.length === 1) {
+                    this.exitSelectMode();
+                    this.shareMessage(msgs[0]);
+                    return;
+                }
+                const combined = msgs.map((m) => `[${m.sender}] ${this.copyTextOf(m)}`).join('\n');
+                this.exitSelectMode();
+                if (navigator.share) {
+                    try { await navigator.share({ text: combined }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+                }
+                OC.copy(combined, 'Messages copiés pour partage');
+            });
+            if (btnDownload) btnDownload.addEventListener('click', () => {
+                const msgs = this.getSelectedMessages().filter((m) => this.fileUrlOf(m) || m.type === 'album');
+                if (!msgs.length) {
+                    toast('Aucun fichier dans la sélection');
+                    return;
+                }
+                msgs.forEach((m, i) => {
+                    setTimeout(() => {
+                        if (m.type === 'album') this.downloadAlbum(m);
+                        else this.download(this.fileUrlOf(m), m.file_name);
+                    }, i * 350);
+                });
+                this.exitSelectMode();
+            });
+            if (btnForward) btnForward.addEventListener('click', () => {
+                const msgs = this.getSelectedMessages();
+                if (!msgs.length) return;
+                this.openForwardModal(msgs);
+            });
+            if (btnDelete) btnDelete.addEventListener('click', async () => {
+                const msgs = this.getSelectedMessages().filter((m) => this.isMine(m) || this.isNelsonAdmin);
+                if (!msgs.length) {
+                    toast('Vous ne pouvez supprimer que vos propres messages', { type: 'err' });
+                    return;
+                }
+                if (!confirm(`Supprimer ${msgs.length} message(s) pour tout le monde ?`)) return;
+                for (const m of msgs) {
+                    try { await api.delete(m.id, this.room, this.username); } catch (e) { /* continue */ }
+                }
+                toast(`${msgs.length} message(s) supprimé(s)`, { type: 'ok' });
+                this.exitSelectMode();
+            });
+        }
+
+        enterSelectMode(initialId = null) {
+            this.selecting = true;
+            this.selectedIds.clear();
+            if (this.els.chat) this.els.chat.classList.add('selecting');
+            const bar = $('#selectBar');
+            if (bar) bar.hidden = false;
+            if (initialId) this.toggleSelectId(initialId);
+            else this.updateSelectBar();
+        }
+
+        exitSelectMode() {
+            this.selecting = false;
+            this.selectedIds.clear();
+            if (this.els.chat) this.els.chat.classList.remove('selecting');
+            const bar = $('#selectBar');
+            if (bar) bar.hidden = true;
+            $$('#messages .msg-row.is-selected').forEach((r) => r.classList.remove('is-selected'));
+        }
+
+        toggleSelectId(id) {
+            const row = this.rows.get(id);
+            if (this.selectedIds.has(id)) {
+                this.selectedIds.delete(id);
+                if (row) row.classList.remove('is-selected');
+            } else {
+                this.selectedIds.add(id);
+                if (row) row.classList.add('is-selected');
+            }
+            if (this.selectedIds.size === 0) {
+                this.exitSelectMode();
+                return;
+            }
+            this.updateSelectBar();
+        }
+
+        getSelectedMessages() {
+            return Array.from(this.selectedIds)
+                .map((id) => this.msgs.get(id))
+                .filter(Boolean)
+                .sort((a, b) => a.id - b.id);
+        }
+
+        updateSelectBar() {
+            const msgs = this.getSelectedMessages();
+            const countEl = $('#selectBarCount');
+            if (countEl) countEl.textContent = `${msgs.length} sélectionné${msgs.length > 1 ? 's' : ''}`;
+            const dlBtn = $('#btnSelDownload');
+            if (dlBtn) dlBtn.hidden = !msgs.some((m) => this.fileUrlOf(m) || m.type === 'album');
+            const delBtn = $('#btnSelDelete');
+            if (delBtn) delBtn.hidden = !msgs.some((m) => this.isMine(m) || this.isNelsonAdmin);
+        }
+
+        openForwardModal(msgs) {
+            this._forwardMsgs = msgs || [];
+            if (!this._forwardMsgs.length) return;
+            const sum = $('#forwardSummary');
+            if (sum) {
+                sum.textContent = this._forwardMsgs.length === 1
+                    ? `Transférer : « ${this.previewText(this._forwardMsgs[0]).slice(0, 90)} »`
+                    : `Transférer ${this._forwardMsgs.length} messages sélectionnés`;
+            }
+            const rooms = [];
+            const seen = new Set();
+            const add = (code, label, sub) => {
+                if (!code || seen.has(code)) return;
+                seen.add(code);
+                rooms.push({ code, label, sub });
+            };
+            add('public', 'Salon public', 'Visible par tout le monde');
+            (this._waChats || []).forEach((c) => {
+                if (c.code !== 'public') add(c.code, c.title || c.code, c.is_dm ? 'Discussion privée' : 'Salon privé');
+            });
+            this.recentRooms().slice(0, 10).forEach((r) => add(r.code, r.targetUser || r.title || r.code, 'Salon privé'));
+
+            const box = $('#forwardRooms');
+            if (box) {
+                box.innerHTML = rooms.map((r) => `
+                    <button type="button" class="room-item" data-fwd-room="${U.esc(r.code)}">
+                        ${this.roomAvatar(r.code)}
+                        <span class="room-item-body">
+                            <span class="room-item-title">${U.esc(r.label)}</span>
+                            <span class="room-item-sub">${U.esc(r.sub)}</span>
+                        </span>
+                        ${icon('chevron-right', 'ic-sm muted')}
+                    </button>
+                `).join('');
+                if (!this._fwdBound) {
+                    this._fwdBound = true;
+                    box.addEventListener('click', (e) => {
+                        const b = e.target.closest('[data-fwd-room]');
+                        if (b) this.executeForward(b.dataset.fwdRoom);
+                    });
+                }
+            }
+            this.openModal('forwardModal');
+        }
+
+        async executeForward(targetRoom) {
+            const msgs = this._forwardMsgs || [];
+            if (!msgs.length || !targetRoom) return;
+            await this.closeOverlay('forwardModal');
+            this.exitSelectMode();
+            let ok = 0;
+            for (const m of msgs) {
+                try {
+                    const meta = { ...(m._meta || {}), forwarded: true, color: this.avatarColor };
+                    await api.send({
+                        room_code: targetRoom,
+                        sender: this.username,
+                        type: m.type,
+                        content: m.content || '',
+                        file_url: this.fileUrlOf(m) || null,
+                        file_name: m.file_name || null,
+                        file_size: m.file_size || null,
+                        meta
+                    });
+                    ok++;
+                } catch (e) { /* continue */ }
+            }
+            toast(`${ok} message(s) transféré(s) vers #${targetRoom}`, { type: 'ok' });
+        }
+
+        // ==============================================================
+        // In-Chat Search
+        // ==============================================================
+        bindInChatSearch() {
+            const menuBtn = $('#menuSearchChat');
+            const bar = $('#chatSearchBar');
+            const input = $('#chatSearchInput');
+            const countEl = $('#chatSearchCount');
+            const btnPrev = $('#btnSearchPrev');
+            const btnNext = $('#btnSearchNext');
+            const btnClose = $('#btnSearchClose');
+            if (!bar || !input) return;
+
+            this._searchHits = [];
+            this._searchIdx = -1;
+
+            const clearHits = () => {
+                $$('#messages .msg-row.search-hit').forEach((r) => r.classList.remove('search-hit'));
+                this._searchHits = [];
+                this._searchIdx = -1;
+                if (countEl) countEl.textContent = '';
+            };
+
+            const focusHit = (idx) => {
+                if (!this._searchHits.length) return;
+                this._searchIdx = ((idx % this._searchHits.length) + this._searchHits.length) % this._searchHits.length;
+                $$('#messages .msg-row.search-hit').forEach((r) => r.classList.remove('search-hit'));
+                const row = this._searchHits[this._searchIdx];
+                row.classList.add('search-hit');
+                row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                if (countEl) countEl.textContent = `${this._searchIdx + 1} / ${this._searchHits.length}`;
+            };
+
+            const runSearch = () => {
+                const q = input.value.trim().toLowerCase();
+                clearHits();
+                if (!q) return;
+                const rows = $$('#messages .msg-row');
+                rows.forEach((r) => {
+                    const m = r._msg;
+                    if (!m) return;
+                    const hay = `${m.sender || ''} ${m.content || ''} ${m.file_name || ''}`.toLowerCase();
+                    if (hay.includes(q)) this._searchHits.push(r);
+                });
+                if (this._searchHits.length) {
+                    focusHit(this._searchHits.length - 1);
+                } else if (countEl) {
+                    countEl.textContent = '0 résultat';
+                }
+            };
+
+            const openSearch = () => {
+                this.closeOverlay('headerMenu');
+                bar.hidden = false;
+                input.focus();
+                input.select();
+            };
+
+            if (menuBtn) menuBtn.addEventListener('click', openSearch);
+            if (btnClose) btnClose.addEventListener('click', () => {
+                bar.hidden = true;
+                input.value = '';
+                clearHits();
+            });
+            input.addEventListener('input', U.debounce(runSearch, 180));
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); focusHit(this._searchIdx - 1); }
+                if (e.key === 'Escape') { bar.hidden = true; clearHits(); }
+            });
+            if (btnPrev) btnPrev.addEventListener('click', () => focusHit(this._searchIdx - 1));
+            if (btnNext) btnNext.addEventListener('click', () => focusHit(this._searchIdx + 1));
+        }
+
+        // ==============================================================
+        // Starred / Bookmarked Messages (local persistence)
+        // ==============================================================
+        bindStarred() {
+            const btn = $('#menuStarred');
+            if (btn) {
+                btn.addEventListener('click', () => {
+                    this.closeOverlay('headerMenu');
+                    this.renderStarredModal();
+                    this.openModal('starredModal');
+                });
+            }
+        }
+
+        getStarred() {
+            return store.json('openchat_starred', []);
+        }
+
+        isStarred(id) {
+            return this.getStarred().some((s) => s.id === id && s.room === this.room);
+        }
+
+        toggleStar(m) {
+            if (!m || !m.id) return;
+            let list = this.getStarred();
+            const exists = list.some((s) => s.id === m.id && s.room === this.room);
+            if (exists) {
+                list = list.filter((s) => !(s.id === m.id && s.room === this.room));
+                toast('Retiré des favoris');
+            } else {
+                list.unshift({
+                    id: m.id,
+                    room: this.room,
+                    sender: m.sender,
+                    text: this.previewText(m).slice(0, 200),
+                    at: m.created_at || new Date().toISOString()
+                });
+                toast('Ajouté aux messages favoris ⭐', { type: 'ok' });
+            }
+            store.setJson('openchat_starred', list.slice(0, 100));
+        }
+
+        renderStarredModal() {
+            const box = $('#starredList');
+            if (!box) return;
+            const list = this.getStarred();
+            if (!list.length) {
+                box.innerHTML = '<p class="modal-text" style="text-align:center;padding:18px 0;">Aucun message favori. Maintenez un message puis choisissez « Ajouter aux favoris ».</p>';
+                return;
+            }
+            box.innerHTML = list.map((s) => `
+                <button type="button" class="starred-item" data-star-room="${U.esc(s.room)}" data-star-id="${s.id}">
+                    <div style="min-width:0;flex:1;">
+                        <div class="starred-item-meta"><strong style="color:var(--text);">${U.esc(s.sender)}</strong> · #${U.esc(s.room)}</div>
+                        <div class="starred-item-text">${U.esc(s.text)}</div>
+                    </div>
+                    <span class="msg-star-icon">★</span>
+                </button>
+            `).join('');
+            if (!this._starClickBound) {
+                this._starClickBound = true;
+                box.addEventListener('click', async (e) => {
+                    const it = e.target.closest('[data-star-id]');
+                    if (!it) return;
+                    const room = it.dataset.starRoom;
+                    const id = Number(it.dataset.starId);
+                    await this.closeOverlay('starredModal');
+                    if (room !== this.room) {
+                        this.goToRoom(room);
+                    } else {
+                        const row = this.rows.get(id);
+                        if (row) {
+                            row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            row.classList.add('search-hit');
+                            setTimeout(() => row.classList.remove('search-hit'), 2000);
+                        }
+                    }
+                });
+            }
         }
 
         // ==============================================================
