@@ -513,66 +513,57 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
     <div class="app" id="app" data-view="<?= $isHomeList ? 'home' : 'chat' ?>" data-room="<?= $e($roomCode) ?>"
         data-public="<?= $isPublicRoom ? '1' : '0' ?>" data-share-url="<?= $e($shareUrl) ?>">
 
-        <!-- ============================ SIDEBAR ============================ -->
-        <aside class="sidebar" id="sidebar" aria-label="Salons">
+        <!-- ============================ SIDEBAR / WHATSAPP HOME ============================ -->
+        <aside class="sidebar" id="sidebar" aria-label="Discussions">
             <div class="sidebar-head">
                 <a href="index.php" class="brand" title="OpenChat">
-                    <img src="assets/icons/icon.svg" alt="" class="brand-logo" width="34" height="34">
+                    <img src="assets/icons/icon.svg" alt="" class="brand-logo" width="32" height="32">
                     <span class="brand-name">OpenChat</span>
                 </a>
                 <div class="sidebar-head-actions">
-                    <button type="button" class="icon-btn" data-open="settingsModal" title="Paramètres"
-                        aria-label="Paramètres">
-                        <svg class="ic">
-                            <use href="#i-settings" />
-                        </svg>
+                    <a href="admin.php" class="icon-btn" id="btnAdminDashboard" title="Administration Nelson Pro"
+                        aria-label="Administration" style="<?= $isNelsonAdmin ? '' : 'display:none;' ?>">
+                        <svg class="ic" style="color: #10b981;"><use href="#i-shield" /></svg>
+                    </a>
+                    <button type="button" class="icon-btn" id="btnSidebarAuth"
+                        title="<?= $authUser ? 'Mon compte' : 'Connexion / Inscription' ?>"
+                        aria-label="Compte">
+                        <svg class="ic"><use href="#i-user" /></svg>
+                    </button>
+                    <button type="button" class="header-avatar-btn" data-open="settingsModal" title="Mon profil & paramètres"
+                        aria-label="Mon profil">
+                        <span class="avatar avatar-header" id="profileAvatar">?</span>
                     </button>
                     <button type="button" class="icon-btn only-mobile" id="btnCloseSidebar" title="Fermer"
                         aria-label="Fermer le menu">
-                        <svg class="ic">
-                            <use href="#i-x" />
-                        </svg>
+                        <svg class="ic"><use href="#i-x" /></svg>
                     </button>
                 </div>
             </div>
 
             <form class="sidebar-search" id="formQuickJoin" autocomplete="off">
-                <svg class="ic">
-                    <use href="#i-search" />
-                </svg>
+                <svg class="ic"><use href="#i-search" /></svg>
                 <input type="text" id="quickJoinInput" placeholder="Rechercher ou rejoindre un salon…"
                     aria-label="Rechercher ou rejoindre un salon" enterkeyhint="go">
             </form>
 
-            <div class="quick-actions">
-                <button type="button" class="quick-action" data-open="roomModal" data-tab="create">
-                    <span class="qa-icon qa-green"><svg class="ic">
-                            <use href="#i-chat-plus" />
-                        </svg></span>
-                    <span>Nouveau</span>
+            <!-- 24h Stories Rail -->
+            <div class="stories-rail" id="storiesRail" aria-label="Stories 24h">
+                <button type="button" class="story-chip story-chip-add" id="btnAddStoryChip" title="Ajouter une story">
+                    <span class="story-ring story-ring-add">
+                        <span class="avatar story-avatar" id="myStoryAvatar">?</span>
+                        <span class="story-plus-badge"><svg class="ic ic-xs"><use href="#i-plus" /></svg></span>
+                    </span>
+                    <span class="story-name">Ma story</span>
                 </button>
-                <button type="button" class="quick-action" data-open="roomModal" data-tab="join">
-                    <span class="qa-icon qa-blue"><svg class="ic">
-                            <use href="#i-key" />
-                        </svg></span>
-                    <span>Rejoindre</span>
-                </button>
-                <button type="button" class="quick-action" data-open="inviteModal">
-                    <span class="qa-icon qa-violet"><svg class="ic">
-                            <use href="#i-qr" />
-                        </svg></span>
-                    <span>Connecter</span>
-                </button>
+                <div class="stories-list" id="storiesList"></div>
             </div>
 
             <nav class="room-list" id="roomList" aria-label="Liste des discussions">
-                <div class="room-list-label">Discussions</div>
                 <div id="waChatList" class="wa-chat-list">
                     <a href="index.php?code=public"
                         class="wa-chat-item <?= (!$isHomeList && $isPublicRoom) ? 'active' : '' ?>" data-code="public">
-                        <span class="room-avatar room-avatar-public"><svg class="ic">
-                                <use href="#i-globe" />
-                            </svg></span>
+                        <span class="room-avatar room-avatar-public"><svg class="ic"><use href="#i-globe" /></svg></span>
                         <span class="wa-chat-body">
                             <span class="wa-chat-top">
                                 <span class="wa-chat-title">Salon public</span>
@@ -586,60 +577,41 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                 </div>
                 <div id="recentRooms" class="recent-rooms" hidden></div>
                 <div id="waEmptyPrivateHint" class="wa-empty-hint" hidden>
-                    <p>Aucune discussion privée pour le moment.</p>
-                    <button type="button" class="btn btn-soft btn-xs" data-open="roomModal" data-tab="create">
-                        <svg class="ic ic-xs">
-                            <use href="#i-chat-plus" />
-                        </svg> Nouvelle discussion
-                    </button>
+                    <p>Aucune discussion privée pour le moment. Touchez <strong>+</strong> en bas pour démarrer.</p>
                 </div>
             </nav>
 
-            <div class="sidebar-foot">
-                <button type="button" class="profile-chip" data-open="settingsModal" title="Modifier mon profil">
-                    <span class="avatar avatar-sm" id="profileAvatar">?</span>
-                    <span class="profile-chip-body">
-                        <span class="profile-chip-name" id="profileName">Invité</span>
-                        <span class="profile-chip-sub">Toucher pour personnaliser</span>
-                    </span>
-                    <svg class="ic ic-sm muted">
-                        <use href="#i-chevron-right" />
-                    </svg>
-                </button>
-                <button type="button" class="btn btn-soft btn-sm btn-block" id="btnSidebarAuth"
-                    style="margin-top: 8px;">
-                    <svg class="ic ic-sm">
-                        <use href="#i-user" />
-                    </svg>
-                    <span id="btnSidebarAuthText"><?= $authUser ? 'Mon compte' : 'Connexion / Inscription' ?></span>
-                </button>
-                <button type="button" class="btn btn-soft btn-sm btn-block" id="btnAdminPublicCode"
-                    style="margin-top: 6px; <?= $isNelsonAdmin ? '' : 'display:none;' ?>">
-                    <svg class="ic ic-sm" style="color: #f59e0b;">
-                        <use href="#i-key" />
-                    </svg>
-                    <span>Code Public (Nelson Pro)</span>
-                </button>
-                <a href="admin.php" class="btn btn-soft btn-sm btn-block" id="btnAdminDashboard"
-                    style="margin-top: 6px; <?= $isNelsonAdmin ? '' : 'display:none;' ?>">
-                    <svg class="ic ic-sm" style="color: #10b981;">
-                        <use href="#i-shield" />
-                    </svg>
-                    <span>Administration</span>
-                </a>
-                <div class="sidebar-foot-row">
-                    <button type="button" class="btn btn-soft btn-sm" id="btnInstallSidebar" hidden>
-                        <svg class="ic ic-sm">
-                            <use href="#i-install" />
-                        </svg> Installer l'app
+            <!-- WhatsApp-style Floating Action Button (+) hiding extra actions cleanly -->
+            <div class="home-fab-wrap" id="homeFabWrap">
+                <div class="home-fab-menu" id="homeFabMenu" hidden>
+                    <button type="button" class="home-fab-item" data-open="roomModal" data-tab="create">
+                        <span class="qa-icon qa-green"><svg class="ic"><use href="#i-chat-plus" /></svg></span>
+                        <span>Nouvelle discussion</span>
                     </button>
-                    <a href="https://github.com/nelson-siebi/openchat" target="_blank" rel="noopener"
-                        class="btn btn-ghost btn-sm">
-                        <svg class="ic ic-sm">
-                            <use href="#i-star" />
-                        </svg> GitHub
-                    </a>
+                    <button type="button" class="home-fab-item" data-open="roomModal" data-tab="join">
+                        <span class="qa-icon qa-blue"><svg class="ic"><use href="#i-key" /></svg></span>
+                        <span>Rejoindre par code</span>
+                    </button>
+                    <button type="button" class="home-fab-item" id="btnFabNewStory">
+                        <span class="qa-icon qa-amber"><svg class="ic"><use href="#i-camera" /></svg></span>
+                        <span>Publier une story</span>
+                    </button>
+                    <button type="button" class="home-fab-item" data-open="inviteModal">
+                        <span class="qa-icon qa-violet"><svg class="ic"><use href="#i-qr" /></svg></span>
+                        <span>Connecter un appareil</span>
+                    </button>
+                    <button type="button" class="home-fab-item" id="btnAdminPublicCode" style="<?= $isNelsonAdmin ? '' : 'display:none;' ?>">
+                        <span class="qa-icon qa-amber"><svg class="ic"><use href="#i-key" /></svg></span>
+                        <span>Code Public (Nelson Pro)</span>
+                    </button>
+                    <button type="button" class="home-fab-item" id="btnInstallSidebar" hidden>
+                        <span class="qa-icon qa-green"><svg class="ic"><use href="#i-install" /></svg></span>
+                        <span>Installer OpenChat</span>
+                    </button>
                 </div>
+                <button type="button" class="home-fab" id="btnHomeFab" aria-label="Actions rapides" aria-expanded="false" title="Nouveau">
+                    <svg class="ic"><use href="#i-plus" /></svg>
+                </button>
             </div>
         </aside>
         <div class="scrim" id="sidebarScrim"></div>
@@ -1731,6 +1703,81 @@ $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
                         </button>
                     </div>
                 </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================ CREATE STORY MODAL ============================ -->
+    <div class="modal" id="createStoryModal" role="dialog" aria-modal="true" aria-labelledby="createStoryTitle" hidden>
+        <div class="modal-card" style="max-width: 440px;">
+            <div class="modal-grabber"></div>
+            <div class="modal-head">
+                <h2 id="createStoryTitle">Publier une story (24h)</h2>
+                <button type="button" class="icon-btn" data-close aria-label="Fermer"><svg class="ic"><use href="#i-x" /></svg></button>
+            </div>
+            <div class="segmented" role="tablist">
+                <button type="button" class="segment active" data-story-tab="text" role="tab">Texte</button>
+                <button type="button" class="segment" data-story-tab="media" role="tab">Photo / Vidéo</button>
+            </div>
+
+            <div class="story-create-pane" data-story-pane="text">
+                <div class="story-text-canvas" id="storyTextCanvas" style="background: linear-gradient(135deg, #10b981, #047857);">
+                    <textarea id="storyTextInput" maxlength="280" placeholder="Partagez un statut, une humeur, une actu…" rows="4"></textarea>
+                </div>
+                <div class="story-bg-swatches" id="storyBgSwatches">
+                    <button type="button" class="swatch active" data-bg="linear-gradient(135deg,#10b981,#047857)" style="--c:#10b981" aria-label="Émeraude"></button>
+                    <button type="button" class="swatch" data-bg="linear-gradient(135deg,#2563eb,#1e3a8a)" style="--c:#2563eb" aria-label="Océan"></button>
+                    <button type="button" class="swatch" data-bg="linear-gradient(135deg,#7c3aed,#4c1d95)" style="--c:#7c3aed" aria-label="Violet"></button>
+                    <button type="button" class="swatch" data-bg="linear-gradient(135deg,#ec4899,#9d174d)" style="--c:#ec4899" aria-label="Rose"></button>
+                    <button type="button" class="swatch" data-bg="linear-gradient(135deg,#f59e0b,#b45309)" style="--c:#f59e0b" aria-label="Ambre"></button>
+                    <button type="button" class="swatch" data-bg="linear-gradient(135deg,#1e293b,#0f172a)" style="--c:#334155" aria-label="Nuit"></button>
+                </div>
+            </div>
+
+            <div class="story-create-pane" data-story-pane="media" hidden>
+                <div class="story-media-drop" id="storyMediaDrop" role="button" tabindex="0">
+                    <svg class="ic ic-xl"><use href="#i-camera" /></svg>
+                    <strong>Choisir une photo ou vidéo</strong>
+                    <span>Visible pendant 24 heures</span>
+                    <input type="file" id="storyMediaInput" accept="image/*,video/*" hidden>
+                </div>
+                <div class="story-media-preview" id="storyMediaPreview" hidden></div>
+                <input type="text" id="storyCaptionInput" class="input" maxlength="200" placeholder="Ajouter une légende (facultatif)…" style="margin-top: 10px; width: 100%;">
+            </div>
+
+            <div class="modal-actions" style="margin-top: 14px;">
+                <button type="button" class="btn btn-soft" data-close>Annuler</button>
+                <button type="button" class="btn btn-primary" id="btnPublishStory">Publier la story</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================ FULLSCREEN STORY VIEWER ============================ -->
+    <div class="story-viewer" id="storyViewer" role="dialog" aria-modal="true" aria-label="Story" hidden>
+        <div class="story-viewer-card">
+            <div class="story-progress-bars" id="storyProgressBars"></div>
+            <div class="story-viewer-head">
+                <span class="avatar avatar-sm" id="svAvatar">?</span>
+                <div class="story-viewer-meta">
+                    <strong id="svAuthor">Utilisateur</strong>
+                    <span id="svTime">À l'instant</span>
+                </div>
+                <button type="button" class="icon-btn story-head-btn" id="btnStoryDelete" title="Supprimer cette story" hidden>
+                    <svg class="ic ic-sm"><use href="#i-trash" /></svg>
+                </button>
+                <button type="button" class="icon-btn story-head-btn" id="btnStoryClose" aria-label="Fermer">
+                    <svg class="ic"><use href="#i-x" /></svg>
+                </button>
+            </div>
+            <div class="story-viewer-stage" id="svStage"></div>
+            <div class="story-tap-prev" id="svTapPrev" aria-label="Précédent"></div>
+            <div class="story-tap-next" id="svTapNext" aria-label="Suivant"></div>
+            <div class="story-viewer-foot">
+                <div class="story-viewer-caption" id="svCaption"></div>
+                <div class="story-viewer-bottom">
+                    <span class="story-views-badge" id="svViews"></span>
+                    <button type="button" class="btn btn-soft btn-xs" id="btnStoryReplyDm" hidden>Répondre en privé</button>
+                </div>
             </div>
         </div>
     </div>

@@ -1,5 +1,5 @@
 /**
- * OpenChat — Group Voice Calls (WebRTC Mesh Audio + Speaking Detection)
+ * OpenChat — Group Voice Calls (WebRTC Mesh Audio + Speaking Detection + Host Control)
  */
 (function () {
     'use strict';
@@ -19,10 +19,12 @@
             this.active = false;
             this.minimized = false;
             this.muted = false;
+            this.isHost = false;
             this.peerId = 'p_' + U.uid();
             this.room = null;
             this.localStream = null;
-            this.peers = new Map();       // peerId -> { pc, audioEl, analyser, data, speaking }
+            this.peers = new Map();       // peerId -> { pc, audioEl, analyser, data, speaking, pendingIce }
+            this.knownPeers = new Map();  // peerId -> username (for join/leave notifications)
             this.participants = [];
             this.lastSignalId = 0;
             this.pollTimer = null;
@@ -46,7 +48,7 @@
 
             if (btnStart) btnStart.addEventListener('click', () => this.join());
             if (btnJoinBanner) btnJoinBanner.addEventListener('click', () => this.join());
-            if (btnHangup) btnHangup.addEventListener('click', () => this.leave());
+            if (btnHangup) btnHangup.addEventListener('click', () => this.leave(false));
             if (btnMute) btnMute.addEventListener('click', () => this.toggleMute());
             if (btnMin) btnMin.addEventListener('click', () => this.setMinimized(true));
             if (miniPill) miniPill.addEventListener('click', () => this.setMinimized(false));
@@ -63,9 +65,11 @@
             const banner = $('#callBanner');
             const text = $('#callBannerText');
             if (!banner) return;
+            const prevVisible = !banner.hidden;
             if (count > 0 && !this.active) {
                 if (text) text.textContent = count === 1 ? 'Appel vocal en cours · 1 participant' : `Appel vocal en cours · ${count} participants`;
                 banner.hidden = false;
+                if (!prevVisible && this.app.soundOn) OC.sound.incoming();
             } else {
                 banner.hidden = true;
             }
@@ -101,9 +105,11 @@
             this.active = true;
             this.minimized = false;
             this.muted = false;
+            this.isHost = false;
             this.room = this.app.room;
             this.lastSignalId = 0;
             this.startedAt = Date.now();
+            this.knownPeers.clear();
 
             this.setupLocalAnalyser();
             this.showOverlay();
@@ -117,10 +123,14 @@
                     avatar_color: this.app.avatarColor,
                     avatar_url: this.app.avatarUrl || ''
                 });
-                this.syncParticipants(res.participants || []);
+                const list = res.participants || [];
+                list.forEach((p) => {
+                    if (p.peer_id !== this.peerId) this.knownPeers.set(p.peer_id, p.username);
+                });
+                this.syncParticipants(list, true);
             } catch (e) {
                 toast('Impossible de rejoindre l\'appel vocal.', { type: 'err' });
-                this.leave();
+                this.leave(true);
                 return;
             }
 
@@ -130,10 +140,12 @@
             if (this.app.soundOn) OC.sound.success();
         }
 
-        async leave() {
+        async leave(endedByHost = false) {
             if (!this.active) return;
             const room = this.room;
+            const wasHost = this.isHost;
             this.active = false;
+            this.isHost = false;
             clearInterval(this.pollTimer);
             clearInterval(this.clockTimer);
             cancelAnimationFrame(this.vadRaf);
@@ -145,6 +157,7 @@
                 if (p.audioEl) p.audioEl.remove();
             });
             this.peers.clear();
+            this.knownPeers.clear();
 
             if (this.localStream) {
                 this.localStream.getTracks().forEach((t) => t.stop());
@@ -159,11 +172,18 @@
             $('#callMiniPill').hidden = true;
             this.participants = [];
 
-            if (room) {
+            if (room && !endedByHost) {
                 api.call.leave(room, this.peerId).catch(() => {});
             }
             this.refreshBanner();
-            toast('Appel vocal terminé');
+            if (this.app.soundOn) OC.sound.cancel();
+            if (endedByHost) {
+                toast('L\'appel a été terminé par l\'hôte', { duration: 4000 });
+            } else if (wasHost) {
+                toast('Appel terminé pour tous les participants');
+            } else {
+                toast('Vous avez quitté l\'appel');
+            }
         }
 
         toggleMute() {
@@ -204,10 +224,11 @@
         startClock() {
             const tick = () => {
                 const sec = Math.floor((Date.now() - this.startedAt) / 1000);
-                const t = U.dur(sec);
+                const t = U.duration(sec);
+                const n = Math.max(1, this.participants.length);
                 const el = $('#callTimer');
                 const mini = $('#callMiniText');
-                if (el) el.textContent = `${t} · En direct`;
+                if (el) el.textContent = n > 1 ? `${t} · ${n} connectés` : `${t} · En attente de participants…`;
                 if (mini) mini.textContent = `Appel · ${t}`;
             };
             tick();
@@ -220,33 +241,61 @@
                 try {
                     const res = await api.call.poll(this.room, this.peerId, this.lastSignalId, this.muted);
                     if (!this.active) return;
+                    if (res.call_ended) {
+                        this.leave(true);
+                        return;
+                    }
                     if (res.last_signal_id) this.lastSignalId = Math.max(this.lastSignalId, Number(res.last_signal_id));
-                    this.syncParticipants(res.participants || []);
+                    this.syncParticipants(res.participants || [], false);
                     for (const sig of (res.signals || [])) {
                         await this.handleSignal(sig);
                     }
                 } catch (e) { /* transient network error */ }
             };
-            this.pollTimer = setInterval(run, 1200);
+            this.pollTimer = setInterval(run, 1000);
             run();
         }
 
-        syncParticipants(list) {
+        syncParticipants(list, isInitial = false) {
             this.participants = list;
-            const activeIds = new Set(list.map((p) => p.peer_id));
+            const activeMap = new Map(list.map((p) => [p.peer_id, p]));
+
+            // Check if I am the host
+            const me = activeMap.get(this.peerId);
+            this.isHost = !!(me && Number(me.is_host) === 1);
+            const hangupSpan = $('#btnCallHangup span');
+            if (hangupSpan) hangupSpan.textContent = this.isHost ? 'Terminer' : 'Quitter';
+
+            // Notify for participants who left
+            if (!isInitial) {
+                this.knownPeers.forEach((name, id) => {
+                    if (!activeMap.has(id)) {
+                        this.knownPeers.delete(id);
+                        if (this.app.soundOn) OC.sound.cancel();
+                        toast(`${name} a quitté l'appel`, { duration: 3000 });
+                    }
+                });
+            }
 
             // Close peers who left
             this.peers.forEach((p, id) => {
-                if (!activeIds.has(id)) {
+                if (!activeMap.has(id)) {
                     try { p.pc.close(); } catch (e) { /* ignore */ }
                     if (p.audioEl) p.audioEl.remove();
                     this.peers.delete(id);
                 }
             });
 
-            // Initiate WebRTC offer deterministically (lexicographically smaller peerId initiates)
+            // Notify for newly joined participants & establish WebRTC mesh
             list.forEach((p) => {
                 if (p.peer_id === this.peerId) return;
+                if (!this.knownPeers.has(p.peer_id)) {
+                    this.knownPeers.set(p.peer_id, p.username);
+                    if (!isInitial) {
+                        if (this.app.soundOn) OC.sound.incoming();
+                        toast(`${p.username} a rejoint l'appel`, { type: 'ok', duration: 3500 });
+                    }
+                }
                 if (!this.peers.has(p.peer_id)) {
                     const shouldOffer = this.peerId < p.peer_id;
                     this.createPeer(p.peer_id, shouldOffer);
@@ -260,7 +309,7 @@
 
         async createPeer(remoteId, initiator) {
             const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-            const entry = { pc, audioEl: null, analyser: null, data: null, speaking: false };
+            const entry = { pc, audioEl: null, analyser: null, data: null, speaking: false, pendingIce: [] };
             this.peers.set(remoteId, entry);
 
             if (this.localStream) {
@@ -306,6 +355,14 @@
             return entry;
         }
 
+        async flushPendingIce(entry) {
+            if (!entry || !entry.pendingIce.length || !entry.pc.remoteDescription) return;
+            const list = entry.pendingIce.splice(0);
+            for (const cand of list) {
+                try { await entry.pc.addIceCandidate(new RTCIceCandidate(cand)); } catch (e) { /* ignore */ }
+            }
+        }
+
         async handleSignal(sig) {
             const from = sig.from_peer;
             if (!from || from === this.peerId) return;
@@ -313,7 +370,7 @@
             try { payload = typeof sig.payload === 'string' ? JSON.parse(sig.payload) : sig.payload; } catch (e) { return; }
 
             let entry = this.peers.get(from);
-            if (!entry && sig.type === 'offer') {
+            if (!entry && (sig.type === 'offer' || sig.type === 'ice')) {
                 entry = await this.createPeer(from, false);
             }
             if (!entry) return;
@@ -321,15 +378,21 @@
             try {
                 if (sig.type === 'offer') {
                     await entry.pc.setRemoteDescription(new RTCSessionDescription(payload));
+                    await this.flushPendingIce(entry);
                     const answer = await entry.pc.createAnswer();
                     await entry.pc.setLocalDescription(answer);
                     await api.call.signal(this.room, this.peerId, from, 'answer', answer);
                 } else if (sig.type === 'answer') {
                     if (entry.pc.signalingState === 'have-local-offer') {
                         await entry.pc.setRemoteDescription(new RTCSessionDescription(payload));
+                        await this.flushPendingIce(entry);
                     }
                 } else if (sig.type === 'ice') {
-                    await entry.pc.addIceCandidate(new RTCIceCandidate(payload));
+                    if (entry.pc.remoteDescription) {
+                        await entry.pc.addIceCandidate(new RTCIceCandidate(payload));
+                    } else {
+                        entry.pendingIce.push(payload);
+                    }
                 }
             } catch (e) { /* ignore out-of-order signaling */ }
         }
@@ -399,11 +462,13 @@
                 username: this.app.username,
                 avatar_color: this.app.avatarColor,
                 avatar_url: this.app.avatarUrl || '',
-                muted: this.muted ? 1 : 0
+                muted: this.muted ? 1 : 0,
+                is_host: this.isHost ? 1 : 0
             }];
             grid.innerHTML = list.map((p) => {
                 const isMe = p.peer_id === this.peerId;
                 const muted = isMe ? this.muted : Number(p.muted) === 1;
+                const host = Number(p.is_host) === 1;
                 const spk = isMe ? this.localSpeaking : (this.peers.get(p.peer_id)?.speaking || false);
                 const avHtml = p.avatar_url
                     ? `<img src="${U.esc(p.avatar_url)}" alt="" class="avatar-img">`
@@ -412,6 +477,7 @@
                     <div class="call-tile ${spk ? 'is-speaking' : ''}" data-peer="${U.esc(p.peer_id)}">
                         <span class="avatar call-tile-avatar" style="--c:${U.esc(p.avatar_color || '#10b981')}">${avHtml}</span>
                         <span class="call-tile-name">${U.esc(p.username)}${isMe ? ' (Vous)' : ''}</span>
+                        ${host ? '<span class="call-host-badge">Hôte</span>' : ''}
                         ${muted ? `<span class="call-tile-muted" title="Micro coupé">${icon('mic-off', 'ic-xs')}</span>` : ''}
                     </div>
                 `;

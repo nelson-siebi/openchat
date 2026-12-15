@@ -65,8 +65,8 @@ if ($method === 'POST') {
     }
 
     if ($action === 'leave') {
-        Database::callLeave($roomCode, $peerId);
-        Config::jsonResponse(['success' => true]);
+        $endedForAll = Database::callLeave($roomCode, $peerId);
+        Config::jsonResponse(['success' => true, 'ended_for_all' => $endedForAll]);
     }
 
     if ($action === 'signal') {
@@ -83,7 +83,16 @@ if ($method === 'POST') {
     if ($action === 'poll') {
         $sinceId = (int)($data['since_id'] ?? 0);
         $muted = isset($data['muted']) ? (bool)$data['muted'] : null;
-        $participants = Database::callHeartbeat($roomCode, $peerId, $muted);
+        $hb = Database::callHeartbeat($roomCode, $peerId, $muted);
+        if (!empty($hb['call_ended'])) {
+            Config::jsonResponse([
+                'success' => true,
+                'call_ended' => true,
+                'participants' => [],
+                'signals' => [],
+                'last_signal_id' => $sinceId
+            ]);
+        }
         $signals = Database::callPollSignals($roomCode, $peerId, $sinceId);
         $lastId = $sinceId;
         foreach ($signals as $s) {
@@ -91,7 +100,8 @@ if ($method === 'POST') {
         }
         Config::jsonResponse([
             'success' => true,
-            'participants' => $participants,
+            'call_ended' => false,
+            'participants' => $hb['participants'],
             'signals' => $signals,
             'last_signal_id' => $lastId
         ]);

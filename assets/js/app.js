@@ -189,6 +189,8 @@
             this.bindMultiSelect();
             this.bindInChatSearch();
             this.bindStarred();
+            this.bindHomeFab();
+            this.bindStories();
             this.startChatListSync();
             this.setupGuestPrompt();
 
@@ -317,15 +319,18 @@
         }
 
         renderProfile() {
-            const av = $('#profileAvatar');
-            if (av) {
-                av.style.setProperty('--c', this.avatarColor);
+            const setAv = (el) => {
+                if (!el) return;
+                el.style.setProperty('--c', this.avatarColor);
                 if (this.avatarUrl) {
-                    av.innerHTML = `<img src="${U.esc(this.avatarUrl)}" alt="" class="avatar-img">`;
+                    el.innerHTML = `<img src="${U.esc(this.avatarUrl)}" alt="" class="avatar-img">`;
                 } else {
-                    av.textContent = U.initials(this.username);
+                    el.textContent = U.initials(this.username);
                 }
-            }
+            };
+            setAv($('#profileAvatar'));
+            setAv($('#myStoryAvatar'));
+
             const pName = $('#profileName');
             if (pName) pName.textContent = this.username;
 
@@ -334,6 +339,9 @@
                 pSub.textContent = this.bio || (this.authUser ? 'Compte actif' : 'Toucher pour personnaliser');
             }
 
+            if (this.els.btnSidebarAuth) {
+                this.els.btnSidebarAuth.title = this.authUser ? `Mon compte (${this.username})` : 'Connexion / Inscription';
+            }
             if (this.els.btnSidebarAuthText) {
                 this.els.btnSidebarAuthText.textContent = this.authUser ? 'Mon compte' : 'Connexion / Inscription';
             }
@@ -3764,6 +3772,318 @@
                     this.openModal('starredModal');
                 });
             }
+        }
+
+        // ==============================================================
+        // WhatsApp Home Floating Action Button (+)
+        // ==============================================================
+        bindHomeFab() {
+            const fab = $('#btnHomeFab');
+            const menu = $('#homeFabMenu');
+            if (!fab || !menu) return;
+
+            const closeFab = () => {
+                menu.hidden = true;
+                fab.classList.remove('open');
+                fab.setAttribute('aria-expanded', 'false');
+            };
+
+            fab.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const show = menu.hidden;
+                menu.hidden = !show;
+                fab.classList.toggle('open', show);
+                fab.setAttribute('aria-expanded', show ? 'true' : 'false');
+            });
+
+            menu.addEventListener('click', (e) => {
+                const item = e.target.closest('.home-fab-item');
+                if (!item) return;
+                closeFab();
+                if (item.id === 'btnFabNewStory') {
+                    this.openCreateStoryModal();
+                } else if (item.dataset.open === 'roomModal' && !this.authUser) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.openAuthModal('Veuillez créer un compte ou vous connecter pour créer ou rejoindre un salon privé.', true);
+                }
+            }, true);
+
+            document.addEventListener('click', (e) => {
+                if (!menu.hidden && !e.target.closest('#homeFabWrap')) closeFab();
+            });
+        }
+
+        // ==============================================================
+        // 24h Stories / Statuts (Rail, Creator & Fullscreen Viewer)
+        // ==============================================================
+        bindStories() {
+            this._storyGroups = [];
+            this._storyTab = 'text';
+            this._storyBg = 'linear-gradient(135deg,#10b981,#047857)';
+            this._storyFile = null;
+            this._svGroupIdx = 0;
+            this._svItemIdx = 0;
+            this._svTimer = null;
+
+            const addChip = $('#btnAddStoryChip');
+            if (addChip) addChip.addEventListener('click', () => this.openCreateStoryModal());
+
+            const listEl = $('#storiesList');
+            if (listEl) {
+                listEl.addEventListener('click', (e) => {
+                    const chip = e.target.closest('[data-story-group]');
+                    if (!chip) return;
+                    const idx = Number(chip.dataset.storyGroup);
+                    this.openStoryViewer(idx);
+                });
+            }
+
+            // Create Story modal tabs & inputs
+            $$('[data-story-tab]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    this._storyTab = btn.dataset.storyTab;
+                    $$('[data-story-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+                    $$('[data-story-pane]').forEach((p) => { p.hidden = p.dataset.storyPane !== this._storyTab; });
+                });
+            });
+
+            const bgSwatches = $('#storyBgSwatches');
+            if (bgSwatches) {
+                bgSwatches.addEventListener('click', (e) => {
+                    const sw = e.target.closest('[data-bg]');
+                    if (!sw) return;
+                    this._storyBg = sw.dataset.bg;
+                    $$('#storyBgSwatches .swatch').forEach((s) => s.classList.toggle('active', s === sw));
+                    const canvas = $('#storyTextCanvas');
+                    if (canvas) canvas.style.background = this._storyBg;
+                });
+            }
+
+            const drop = $('#storyMediaDrop');
+            const input = $('#storyMediaInput');
+            const prev = $('#storyMediaPreview');
+            if (drop && input) {
+                drop.addEventListener('click', () => input.click());
+                input.addEventListener('change', () => {
+                    const f = input.files && input.files[0];
+                    input.value = '';
+                    if (!f) return;
+                    this._storyFile = f;
+                    if (prev) {
+                        const obj = URL.createObjectURL(f);
+                        prev.innerHTML = f.type.startsWith('video/')
+                            ? `<video src="${obj}" controls playsinline></video>`
+                            : `<img src="${obj}" alt="">`;
+                        prev.hidden = false;
+                        drop.hidden = true;
+                    }
+                });
+            }
+
+            const btnPub = $('#btnPublishStory');
+            if (btnPub) {
+                btnPub.addEventListener('click', async () => {
+                    const isMedia = this._storyTab === 'media';
+                    const text = isMedia ? ($('#storyCaptionInput')?.value || '').trim() : ($('#storyTextInput')?.value || '').trim();
+                    if (!isMedia && !text) {
+                        toast('Écrivez un statut pour publier votre story', { type: 'err' });
+                        return;
+                    }
+                    if (isMedia && !this._storyFile) {
+                        toast('Choisissez une photo ou une vidéo', { type: 'err' });
+                        return;
+                    }
+                    btnPub.disabled = true;
+                    btnPub.textContent = 'Publication…';
+                    try {
+                        await api.stories.create({
+                            username: this.username,
+                            avatar_color: this.avatarColor,
+                            avatar_url: this.avatarUrl || '',
+                            content: text,
+                            bg_color: this._storyBg,
+                            mediaFile: isMedia ? this._storyFile : undefined
+                        });
+                        toast('Story publiée pour 24h ✨', { type: 'ok' });
+                        this.closeOverlay('createStoryModal');
+                        this.loadStories();
+                    } catch (err) {
+                        toast(err.message || 'Impossible de publier la story', { type: 'err' });
+                    } finally {
+                        btnPub.disabled = false;
+                        btnPub.textContent = 'Publier la story';
+                    }
+                });
+            }
+
+            // Story viewer controls
+            const btnClose = $('#btnStoryClose');
+            const btnPrev = $('#svTapPrev');
+            const btnNext = $('#svTapNext');
+            const btnDel = $('#btnStoryDelete');
+            const btnReply = $('#btnStoryReplyDm');
+            if (btnClose) btnClose.addEventListener('click', () => this.closeStoryViewer());
+            if (btnPrev) btnPrev.addEventListener('click', () => this.stepStory(-1));
+            if (btnNext) btnNext.addEventListener('click', () => this.stepStory(1));
+            if (btnDel) btnDel.addEventListener('click', async () => {
+                const g = this._storyGroups[this._svGroupIdx];
+                const it = g && g.items[this._svItemIdx];
+                if (!it) return;
+                if (!confirm('Supprimer cette story ?')) return;
+                try {
+                    await api.stories.remove(it.id, this.username);
+                    toast('Story supprimée');
+                    this.closeStoryViewer();
+                    this.loadStories();
+                } catch (e) { toast('Suppression impossible', { type: 'err' }); }
+            });
+            if (btnReply) btnReply.addEventListener('click', () => {
+                const g = this._storyGroups[this._svGroupIdx];
+                if (!g) return;
+                this.closeStoryViewer();
+                this.startDirectMessage(g.username);
+            });
+
+            this.loadStories();
+            setInterval(() => { if (!document.hidden) this.loadStories(); }, 20000);
+        }
+
+        openCreateStoryModal() {
+            this._storyFile = null;
+            const ti = $('#storyTextInput');
+            const ci = $('#storyCaptionInput');
+            const drop = $('#storyMediaDrop');
+            const prev = $('#storyMediaPreview');
+            if (ti) ti.value = '';
+            if (ci) ci.value = '';
+            if (drop) drop.hidden = false;
+            if (prev) { prev.hidden = true; prev.innerHTML = ''; }
+            this.openModal('createStoryModal');
+        }
+
+        async loadStories() {
+            try {
+                const d = await api.stories.list(this.username);
+                if (d && d.success && Array.isArray(d.stories)) {
+                    this._storyGroups = d.stories;
+                    this.renderStoriesRail();
+                }
+            } catch (e) { /* ignore */ }
+        }
+
+        renderStoriesRail() {
+            const box = $('#storiesList');
+            if (!box) return;
+            box.innerHTML = this._storyGroups.map((g, idx) => {
+                const avHtml = g.avatar_url
+                    ? `<img src="${U.esc(g.avatar_url)}" alt="" class="avatar-img">`
+                    : U.esc(U.initials(g.username));
+                const ringCls = g.has_unviewed ? '' : 'is-viewed';
+                return `
+                    <button type="button" class="story-chip" data-story-group="${idx}" title="${U.esc(g.username)}">
+                        <span class="story-ring ${ringCls}">
+                            <span class="avatar story-avatar" style="--c:${U.esc(g.avatar_color || '#10b981')}">${avHtml}</span>
+                        </span>
+                        <span class="story-name">${U.esc(g.is_mine ? 'Votre story' : g.username)}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        openStoryViewer(groupIdx) {
+            if (!this._storyGroups[groupIdx]) return;
+            this._svGroupIdx = groupIdx;
+            const g = this._storyGroups[groupIdx];
+            const firstUnviewed = g.items.findIndex((i) => !i.viewed);
+            this._svItemIdx = firstUnviewed >= 0 ? firstUnviewed : 0;
+            $('#storyViewer').hidden = false;
+            this.renderCurrentStory();
+        }
+
+        closeStoryViewer() {
+            clearInterval(this._svTimer);
+            this._svTimer = null;
+            const sv = $('#storyViewer');
+            if (sv) sv.hidden = true;
+            const stage = $('#svStage');
+            if (stage) stage.innerHTML = '';
+        }
+
+        stepStory(delta) {
+            const g = this._storyGroups[this._svGroupIdx];
+            if (!g) { this.closeStoryViewer(); return; }
+            let nextItem = this._svItemIdx + delta;
+            if (nextItem >= 0 && nextItem < g.items.length) {
+                this._svItemIdx = nextItem;
+                this.renderCurrentStory();
+                return;
+            }
+            const nextGroup = this._svGroupIdx + (delta > 0 ? 1 : -1);
+            if (nextGroup >= 0 && nextGroup < this._storyGroups.length) {
+                this._svGroupIdx = nextGroup;
+                this._svItemIdx = delta > 0 ? 0 : this._storyGroups[nextGroup].items.length - 1;
+                this.renderCurrentStory();
+                return;
+            }
+            this.closeStoryViewer();
+        }
+
+        renderCurrentStory() {
+            clearInterval(this._svTimer);
+            const g = this._storyGroups[this._svGroupIdx];
+            const it = g && g.items[this._svItemIdx];
+            if (!g || !it) { this.closeStoryViewer(); return; }
+
+            // Mark viewed
+            it.viewed = true;
+            api.stories.view(it.id, this.username).catch(() => {});
+
+            // Progress bars
+            const bars = $('#storyProgressBars');
+            bars.innerHTML = g.items.map((_, i) => `<div class="story-bar ${i < this._svItemIdx ? 'done' : ''}"><div class="story-bar-fill" id="svFill${i}"></div></div>`).join('');
+
+            // Header
+            const av = $('#svAvatar');
+            av.style.setProperty('--c', g.avatar_color || '#10b981');
+            av.innerHTML = g.avatar_url ? `<img src="${U.esc(g.avatar_url)}" alt="" class="avatar-img">` : U.esc(U.initials(g.username));
+            $('#svAuthor').textContent = g.is_mine ? 'Votre story' : g.username;
+            $('#svTime').textContent = U.ago(U.parseDate(it.created_at).getTime());
+
+            const btnDel = $('#btnStoryDelete');
+            if (btnDel) btnDel.hidden = !(g.is_mine || this.isNelsonAdmin);
+            const btnReply = $('#btnStoryReplyDm');
+            if (btnReply) btnReply.hidden = g.is_mine;
+
+            // Stage
+            const stage = $('#svStage');
+            const cap = $('#svCaption');
+            if (it.type === 'video' && it.media_url) {
+                stage.innerHTML = `<video src="${U.esc(U.inlineUrl(it.media_url, 'story.mp4'))}" autoplay playsinline controls></video>`;
+                cap.textContent = it.content || '';
+            } else if (it.type === 'image' && it.media_url) {
+                stage.innerHTML = `<img src="${U.esc(U.inlineUrl(it.media_url, 'story.jpg'))}" alt="">`;
+                cap.textContent = it.content || '';
+            } else {
+                stage.innerHTML = `<div class="story-text-slide" style="background:${U.esc(it.bg_color || '#10b981')}">${U.esc(it.content)}</div>`;
+                cap.textContent = '';
+            }
+
+            const viewsEl = $('#svViews');
+            if (viewsEl) viewsEl.textContent = `${it.view_count || 0} vue${(it.view_count || 0) > 1 ? 's' : ''}`;
+
+            // Auto-advance timer (6s for text/image, 15s for video)
+            const durationMs = it.type === 'video' ? 15000 : 6000;
+            const start = Date.now();
+            const fill = $(`#svFill${this._svItemIdx}`);
+            this._svTimer = setInterval(() => {
+                const pct = Math.min(100, ((Date.now() - start) / durationMs) * 100);
+                if (fill) fill.style.width = `${pct}%`;
+                if (pct >= 100) {
+                    clearInterval(this._svTimer);
+                    this.stepStory(1);
+                }
+            }, 80);
         }
 
         getStarred() {

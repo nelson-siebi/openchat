@@ -446,6 +446,33 @@
                 return json('api/call.php', { method: 'POST', body: JSON.stringify({ action: 'signal', room_code, peer_id, to_peer, type, payload }) });
             }
         },
+        stories: {
+            list(user = '') {
+                return json(`api/stories.php?user=${encodeURIComponent(user)}`);
+            },
+            create({ username, avatar_color, avatar_url, content, bg_color, mediaFile } = {}) {
+                if (mediaFile) {
+                    const fd = new FormData();
+                    fd.append('action', 'create');
+                    fd.append('username', username || 'Invité');
+                    fd.append('avatar_color', avatar_color || '#10b981');
+                    if (avatar_url) fd.append('avatar_url', avatar_url);
+                    if (content) fd.append('content', content);
+                    fd.append('media', mediaFile, mediaFile.name || 'story');
+                    return json('api/stories.php', { method: 'POST', body: fd });
+                }
+                return json('api/stories.php', {
+                    method: 'POST',
+                    body: JSON.stringify({ action: 'create', username, avatar_color, avatar_url, content, bg_color })
+                });
+            },
+            view(story_id, viewer) {
+                return json('api/stories.php', { method: 'POST', body: JSON.stringify({ action: 'view', story_id, viewer }) });
+            },
+            remove(story_id, username) {
+                return json('api/stories.php', { method: 'POST', body: JSON.stringify({ action: 'delete', story_id, username }) });
+            }
+        },
 
         /** XHR upload with progress + abort. Returns { promise, abort }. */
         upload(file, { name, kind, onProgress } = {}) {

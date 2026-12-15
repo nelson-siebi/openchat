@@ -187,6 +187,7 @@ class Database
                 avatar_color TEXT NOT NULL DEFAULT '#10b981',
                 avatar_url TEXT DEFAULT NULL,
                 muted INTEGER DEFAULT 0,
+                is_host INTEGER DEFAULT 0,
                 joined_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (room_code, peer_id)
@@ -201,7 +202,34 @@ class Database
                 created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
             CREATE INDEX IF NOT EXISTS idx_call_signals_target ON call_signals (room_code, to_peer, id);
+
+            CREATE TABLE IF NOT EXISTS stories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                user_id INTEGER DEFAULT NULL,
+                avatar_color TEXT NOT NULL DEFAULT '#10b981',
+                avatar_url TEXT DEFAULT NULL,
+                type TEXT NOT NULL DEFAULT 'text',
+                content TEXT NOT NULL DEFAULT '',
+                media_url TEXT DEFAULT NULL,
+                bg_color TEXT DEFAULT '#10b981',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                expires_at DATETIME NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_stories_expires ON stories (expires_at, id);
+
+            CREATE TABLE IF NOT EXISTS story_views (
+                story_id INTEGER NOT NULL,
+                viewer TEXT NOT NULL,
+                viewed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (story_id, viewer)
+            );
         ");
+
+        $callCols = $db->query("PRAGMA table_info(call_participants)")->fetchAll(PDO::FETCH_COLUMN, 1);
+        if (!in_array('is_host', $callCols, true)) {
+            $db->exec("ALTER TABLE call_participants ADD COLUMN is_host INTEGER DEFAULT 0");
+        }
 
         if (!in_array('user_sessions', $tables, true)) {
             $db->exec("
@@ -1851,9 +1879,13 @@ class Database
         self::callPruneStale();
 
         $db = self::getConnection();
+        $cntStmt = $db->prepare("SELECT COUNT(*) FROM call_participants WHERE room_code = :room AND peer_id != :peer");
+        $cntStmt->execute([':room' => $roomCode, ':peer' => $peerId]);
+        $isHost = ((int)$cntStmt->fetchColumn() === 0) ? 1 : 0;
+
         $stmt = $db->prepare("
-            INSERT INTO call_participants (room_code, peer_id, username, avatar_color, avatar_url, muted, joined_at, last_seen)
-            VALUES (:room, :peer, :user, :color, :avatar, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            INSERT INTO call_participants (room_code, peer_id, username, avatar_color, avatar_url, muted, is_host, joined_at, last_seen)
+            VALUES (:room, :peer, :user, :color, :avatar, 0, :host, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
             ON CONFLICT(room_code, peer_id) DO UPDATE SET
                 username = excluded.username,
                 avatar_color = excluded.avatar_color,
@@ -1865,20 +1897,34 @@ class Database
             ':peer' => $peerId,
             ':user' => $username,
             ':color' => $avatarColor,
-            ':avatar' => self::sanitizeFileUrl($avatarUrl)
+            ':avatar' => self::sanitizeFileUrl($avatarUrl),
+            ':host' => $isHost
         ]);
         return self::callGetParticipants($roomCode);
     }
 
-    public static function callLeave(string $roomCode, string $peerId): void
+    public static function callLeave(string $roomCode, string $peerId): bool
     {
         $roomCode = self::sanitizeCode($roomCode);
         $peerId = preg_replace('/[^a-zA-Z0-9_-]/', '', $peerId);
         $db = self::getConnection();
+
+        $hostStmt = $db->prepare("SELECT is_host FROM call_participants WHERE room_code = :room AND peer_id = :peer LIMIT 1");
+        $hostStmt->execute([':room' => $roomCode, ':peer' => $peerId]);
+        $wasHost = ((int)$hostStmt->fetchColumn() === 1);
+
+        if ($wasHost) {
+            // Creator/host left -> cleanly end the call for all participants in the room
+            $db->prepare("DELETE FROM call_participants WHERE room_code = :room")->execute([':room' => $roomCode]);
+            $db->prepare("DELETE FROM call_signals WHERE room_code = :room")->execute([':room' => $roomCode]);
+            return true;
+        }
+
         $db->prepare("DELETE FROM call_participants WHERE room_code = :room AND peer_id = :peer")
            ->execute([':room' => $roomCode, ':peer' => $peerId]);
         $db->prepare("DELETE FROM call_signals WHERE room_code = :room AND (from_peer = :peer OR to_peer = :peer)")
            ->execute([':room' => $roomCode, ':peer' => $peerId]);
+        return false;
     }
 
     public static function callHeartbeat(string $roomCode, string $peerId, ?bool $muted = null): array
@@ -1887,6 +1933,14 @@ class Database
         $peerId = preg_replace('/[^a-zA-Z0-9_-]/', '', $peerId);
         self::callPruneStale();
         $db = self::getConnection();
+
+        // Check if this peer is still in the call (if not, host ended the call!)
+        $chk = $db->prepare("SELECT 1 FROM call_participants WHERE room_code = :room AND peer_id = :peer LIMIT 1");
+        $chk->execute([':room' => $roomCode, ':peer' => $peerId]);
+        if (!$chk->fetchColumn()) {
+            return ['call_ended' => true, 'participants' => []];
+        }
+
         if ($muted !== null) {
             $db->prepare("UPDATE call_participants SET last_seen = CURRENT_TIMESTAMP, muted = :m WHERE room_code = :room AND peer_id = :peer")
                ->execute([':m' => $muted ? 1 : 0, ':room' => $roomCode, ':peer' => $peerId]);
@@ -1894,7 +1948,7 @@ class Database
             $db->prepare("UPDATE call_participants SET last_seen = CURRENT_TIMESTAMP WHERE room_code = :room AND peer_id = :peer")
                ->execute([':room' => $roomCode, ':peer' => $peerId]);
         }
-        return self::callGetParticipants($roomCode);
+        return ['call_ended' => false, 'participants' => self::callGetParticipants($roomCode)];
     }
 
     public static function callGetParticipants(string $roomCode): array
@@ -1902,10 +1956,10 @@ class Database
         $roomCode = self::sanitizeCode($roomCode);
         self::callPruneStale();
         $stmt = self::getConnection()->prepare("
-            SELECT peer_id, username, avatar_color, avatar_url, muted, joined_at
+            SELECT peer_id, username, avatar_color, avatar_url, muted, is_host, joined_at
             FROM call_participants
             WHERE room_code = :room
-            ORDER BY joined_at ASC
+            ORDER BY is_host DESC, joined_at ASC
         ");
         $stmt->execute([':room' => $roomCode]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -1955,5 +2009,147 @@ class Database
         ");
         $stmt->execute([':room' => $roomCode, ':to' => $toPeer, ':sid' => $sinceId]);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    // =========================================================================
+    // 24H STORIES / STATUTS
+    // =========================================================================
+
+    public static function pruneExpiredStories(): void
+    {
+        $db = self::getConnection();
+        $db->exec("DELETE FROM story_views WHERE story_id IN (SELECT id FROM stories WHERE expires_at <= CURRENT_TIMESTAMP)");
+        $db->exec("DELETE FROM stories WHERE expires_at <= CURRENT_TIMESTAMP");
+    }
+
+    public static function createStory(string $username, ?int $userId, string $avatarColor, ?string $avatarUrl, string $type, string $content, ?string $mediaUrl = null, string $bgColor = '#10b981'): array
+    {
+        self::pruneExpiredStories();
+        $db = self::getConnection();
+        $username = mb_substr(trim(strip_tags($username)), 0, 32) ?: 'Invité';
+        $type = in_array($type, ['text', 'image', 'video'], true) ? $type : 'text';
+        $content = mb_substr(trim($content), 0, 400);
+        $expiresAt = gmdate('Y-m-d H:i:s', time() + 86400);
+
+        $stmt = $db->prepare("
+            INSERT INTO stories (username, user_id, avatar_color, avatar_url, type, content, media_url, bg_color, expires_at)
+            VALUES (:u, :uid, :col, :av, :t, :c, :m, :bg, :exp)
+        ");
+        $stmt->execute([
+            ':u' => $username,
+            ':uid' => $userId,
+            ':col' => $avatarColor ?: '#10b981',
+            ':av' => self::sanitizeFileUrl($avatarUrl),
+            ':t' => $type,
+            ':c' => $content,
+            ':m' => self::sanitizeFileUrl($mediaUrl),
+            ':bg' => $bgColor ?: '#10b981',
+            ':exp' => $expiresAt
+        ]);
+
+        return [
+            'id' => (int)$db->lastInsertId(),
+            'username' => $username,
+            'type' => $type,
+            'content' => $content,
+            'media_url' => self::sanitizeFileUrl($mediaUrl),
+            'bg_color' => $bgColor,
+            'created_at' => gmdate('Y-m-d H:i:s'),
+            'expires_at' => $expiresAt
+        ];
+    }
+
+    public static function getActiveStories(string $viewer = ''): array
+    {
+        self::pruneExpiredStories();
+        $db = self::getConnection();
+        $viewerClean = mb_substr(trim(strip_tags($viewer)), 0, 32);
+
+        $stmt = $db->query("
+            SELECT s.id, s.username, s.user_id, s.avatar_color, s.avatar_url, s.type, s.content, s.media_url, s.bg_color, s.created_at, s.expires_at,
+                   u.avatar_url AS user_avatar_url, u.avatar_color AS user_avatar_color,
+                   (SELECT COUNT(*) FROM story_views v WHERE v.story_id = s.id) AS view_count
+            FROM stories s
+            LEFT JOIN users u ON LOWER(u.username) = LOWER(s.username)
+            WHERE s.expires_at > CURRENT_TIMESTAMP
+            ORDER BY s.created_at ASC
+        ");
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        $viewedIds = [];
+        if ($viewerClean !== '') {
+            $vStmt = $db->prepare("SELECT story_id FROM story_views WHERE LOWER(viewer) = LOWER(:v)");
+            $vStmt->execute([':v' => $viewerClean]);
+            foreach ($vStmt->fetchAll(PDO::FETCH_COLUMN) as $sid) {
+                $viewedIds[(int)$sid] = true;
+            }
+        }
+
+        // Group stories by author
+        $groups = [];
+        foreach ($rows as $r) {
+            $key = strtolower((string)$r['username']);
+            $id = (int)$r['id'];
+            $isViewed = isset($viewedIds[$id]) || ($viewerClean !== '' && strcasecmp((string)$r['username'], $viewerClean) === 0);
+            if (!isset($groups[$key])) {
+                $groups[$key] = [
+                    'username' => (string)$r['username'],
+                    'avatar_color' => (string)($r['user_avatar_color'] ?: $r['avatar_color'] ?: '#10b981'),
+                    'avatar_url' => $r['user_avatar_url'] ?: $r['avatar_url'],
+                    'is_mine' => ($viewerClean !== '' && strcasecmp((string)$r['username'], $viewerClean) === 0),
+                    'has_unviewed' => false,
+                    'latest_at' => (string)$r['created_at'],
+                    'items' => []
+                ];
+            }
+            if (!$isViewed) {
+                $groups[$key]['has_unviewed'] = true;
+            }
+            $groups[$key]['latest_at'] = (string)$r['created_at'];
+            $groups[$key]['items'][] = [
+                'id' => $id,
+                'type' => (string)$r['type'],
+                'content' => (string)$r['content'],
+                'media_url' => $r['media_url'],
+                'bg_color' => (string)$r['bg_color'],
+                'created_at' => (string)$r['created_at'],
+                'view_count' => (int)$r['view_count'],
+                'viewed' => $isViewed
+            ];
+        }
+
+        $list = array_values($groups);
+        usort($list, function (array $a, array $b): int {
+            if ($a['is_mine'] !== $b['is_mine']) return $a['is_mine'] ? -1 : 1;
+            if ($a['has_unviewed'] !== $b['has_unviewed']) return $a['has_unviewed'] ? -1 : 1;
+            return strcmp((string)$b['latest_at'], (string)$a['latest_at']);
+        });
+        return $list;
+    }
+
+    public static function markStoryViewed(int $storyId, string $viewer): void
+    {
+        $viewer = mb_substr(trim(strip_tags($viewer)), 0, 32);
+        if ($storyId <= 0 || $viewer === '') return;
+        $db = self::getConnection();
+        $stmt = $db->prepare("INSERT OR IGNORE INTO story_views (story_id, viewer) VALUES (:sid, :v)");
+        $stmt->execute([':sid' => $storyId, ':v' => $viewer]);
+    }
+
+    public static function deleteStory(int $storyId, string $username, bool $isAdmin = false): bool
+    {
+        $db = self::getConnection();
+        if ($isAdmin) {
+            $stmt = $db->prepare("DELETE FROM stories WHERE id = :id");
+            $stmt->execute([':id' => $storyId]);
+        } else {
+            $stmt = $db->prepare("DELETE FROM stories WHERE id = :id AND LOWER(username) = LOWER(:u)");
+            $stmt->execute([':id' => $storyId, ':u' => $username]);
+        }
+        if ($stmt->rowCount() > 0) {
+            $db->prepare("DELETE FROM story_views WHERE story_id = :id")->execute([':id' => $storyId]);
+            return true;
+        }
+        return false;
     }
 }
